@@ -48,6 +48,7 @@ export type Member = {
   skills?: Skill[];
   memberships?: AreaMembership[];
   role?: string;
+  readOnly?: boolean;
 };
 
 type ProjectStatus =
@@ -992,61 +993,68 @@ export function ProjectDetail({
         </button>
       </div>
 
-      {activeTab === "general" ? (
-        <>
-          <div className="mt-10 grid gap-8 2xl:grid-cols-[1.1fr_0.9fr]">
-            <TeamPanel
-              project={project}
-              portfolioProjects={portfolioProjects}
-              members={members}
-              canManage={canManage}
-              loading={loading}
-              apiUrl={apiUrl}
-              accessToken={accessToken}
-              onRefresh={onRefresh}
-              onError={onError}
-            />
-            <PhasesPanel
-              project={project}
-              canManage={canManage}
-              loading={loading}
-              apiUrl={apiUrl}
-              accessToken={accessToken}
-              onRefresh={onRefresh}
-              onError={onError}
-            />
-          </div>
+      <div
+        className={activeTab === "general" ? "block" : "hidden"}
+        data-testid="tab-content-general"
+      >
+        <div className="mt-10 grid gap-8 2xl:grid-cols-[1.1fr_0.9fr]">
+          <TeamPanel
+            project={project}
+            portfolioProjects={portfolioProjects}
+            members={members}
+            canManage={canManage}
+            loading={loading}
+            apiUrl={apiUrl}
+            accessToken={accessToken}
+            onRefresh={onRefresh}
+            onError={onError}
+          />
+          <PhasesPanel
+            project={project}
+            canManage={canManage}
+            loading={loading}
+            apiUrl={apiUrl}
+            accessToken={accessToken}
+            onRefresh={onRefresh}
+            onError={onError}
+          />
+        </div>
 
-          {!!project.links?.length && (
-            <section className="mt-8 rounded-md border border-white/10 bg-[#20212c] p-6">
-              <h2 className="text-xl font-black">Enlaces</h2>
-              <div className="mt-4 flex flex-wrap gap-3">
-                {project.links.map((link) => (
-                  <a
-                    key={link.id ?? link.url}
-                    href={link.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="rounded-md bg-white/8 px-4 py-2 text-sm font-bold text-indigo-200 hover:bg-white/12"
-                  >
-                    {link.name} ↗
-                  </a>
-                ))}
-              </div>
-            </section>
-          )}
-        </>
-      ) : (
+        {!!project.links?.length && (
+          <section className="mt-8 rounded-md border border-white/10 bg-[#20212c] p-6">
+            <h2 className="text-xl font-black">Enlaces</h2>
+            <div className="mt-4 flex flex-wrap gap-3">
+              {project.links.map((link) => (
+                <a
+                  key={link.id ?? link.url}
+                  href={link.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="rounded-md bg-white/8 px-4 py-2 text-sm font-bold text-indigo-200 hover:bg-white/12"
+                >
+                  {link.name} ↗
+                </a>
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
+
+      <div
+        className={activeTab === "kanban" ? "block" : "hidden"}
+        data-testid="tab-content-kanban"
+      >
         <ProjectKanbanBoard
           project={project}
           currentMember={currentMember}
+          readOnly={currentMember?.readOnly}
           apiUrl={apiUrl}
           accessToken={accessToken}
           onRefresh={onRefresh}
           onError={onError}
           initialTasks={initialTasks}
         />
-      )}
+      </div>
     </div>
   );
 }

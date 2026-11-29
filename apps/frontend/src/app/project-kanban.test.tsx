@@ -191,6 +191,31 @@ describe("ProjectKanban unit helpers and permissions", () => {
       false,
     );
   });
+
+  it("blocks moving any task if user has readOnly session", () => {
+    const readOnlyMember: Member = {
+      id: 101,
+      firstNames: "Líder",
+      lastNames: "Inhabilitado",
+      major: "Sistemas",
+      role: "presidencia",
+      readOnly: true,
+    };
+
+    assert.equal(
+      canMemberMoveTask(taskAssignedTo103, sampleProject, readOnlyMember),
+      false,
+    );
+    assert.equal(
+      canMemberMoveTask(
+        taskAssignedTo103,
+        sampleProject,
+        sampleProject.memberships?.[0].member,
+        true,
+      ),
+      false,
+    );
+  });
 });
 
 describe("ProjectKanban UI and ProjectDetail Tab integration", () => {
@@ -324,7 +349,7 @@ describe("ProjectKanban UI and ProjectDetail Tab integration", () => {
   it("switches from «General» to «Tablero» tab and renders the 4 Kanban columns", async () => {
     const { render, fireEvent } = await import("@testing-library/react");
 
-    const { getByTestId, queryByTestId } = render(
+    const { getByTestId } = render(
       <ProjectDetail
         project={sampleProject}
         portfolioProjects={[]}
@@ -335,23 +360,28 @@ describe("ProjectKanban UI and ProjectDetail Tab integration", () => {
         accessToken="dummy-token"
         onEdit={() => {}}
         onArchive={async () => {}}
-        onRefresh={async () => {}}
         onError={() => {}}
+        onRefresh={async () => {}}
         initialTasks={sampleTasks}
       />,
     );
 
-    // Initial tab is General: Kanban board is not rendered yet
-    assert.equal(queryByTestId("project-kanban-board"), null);
-    const tabGeneral = getByTestId("project-tab-general");
+    // Initial tab is General
+    const tabGeneralContent = getByTestId("tab-content-general");
+    const tabKanbanContent = getByTestId("tab-content-kanban");
+    assert.ok(tabGeneralContent.className.includes("block"));
+    assert.ok(tabKanbanContent.className.includes("hidden"));
+
     const tabKanban = getByTestId("project-tab-kanban");
-    assert.ok(tabGeneral);
     assert.ok(tabKanban);
 
     // Click Tablero tab
     fireEvent.click(tabKanban);
 
-    // Kanban board and 4 columns are now rendered
+    assert.ok(tabGeneralContent.className.includes("hidden"));
+    assert.ok(tabKanbanContent.className.includes("block"));
+
+    // Kanban board and 4 columns are rendered
     assert.ok(getByTestId("project-kanban-board"));
     assert.ok(getByTestId("kanban-column-todo"));
     assert.ok(getByTestId("kanban-column-in_progress"));
@@ -522,6 +552,231 @@ describe("ProjectKanban UI and ProjectDetail Tab integration", () => {
     assert.equal(queryByTestId("kanban-move-btn-2-todo"), null);
     assert.equal(queryByTestId("kanban-move-btn-2-in_review"), null);
     assert.ok(getByTestId("kanban-move-disabled-2"));
+  });
+
+  it("disables drag and move buttons from the start when session is readOnly", async () => {
+    const { render } = await import("@testing-library/react");
+
+    const readOnlyLeader: Member = {
+      id: 100,
+      firstNames: "Líder",
+      lastNames: "Inhabilitado",
+      major: "Sistemas",
+      role: "presidencia",
+      readOnly: true,
+    };
+
+    const { getByTestId, queryByTestId } = render(
+      <ProjectKanbanBoard
+        project={sampleProject}
+        currentMember={readOnlyLeader}
+        apiUrl="http://localhost:3000/api"
+        accessToken="dummy-token"
+        onRefresh={async () => {}}
+        initialTasks={sampleTasks}
+      />,
+    );
+
+    // No move buttons should be present
+    assert.equal(queryByTestId("kanban-move-btn-1-in_progress"), null);
+    assert.equal(queryByTestId("kanban-move-btn-3-done"), null);
+
+    // Cards should show read-only disabled indicator
+    assert.ok(getByTestId("kanban-move-disabled-1"));
+    assert.equal(
+      getByTestId("kanban-move-disabled-1").textContent?.trim(),
+      "Modo solo lectura",
+    );
+
+    // Cards should not be draggable
+    const card1 = getByTestId("kanban-card-1");
+    assert.equal(card1.getAttribute("draggable"), "false");
+  });
+
+  it("loads remaining pages when more than 100 tasks exist so all tasks and counters match", async () => {
+    const { render, waitFor } = await import("@testing-library/react");
+
+    const page1Tasks: KanbanTask[] = Array.from({ length: 100 }, (_, i) => ({
+      id: i + 1,
+      title: `Tarea #${i + 1}`,
+      status: "todo",
+      projectId: 50,
+      phaseId: 10,
+      assignees: [],
+    }));
+
+    const page2Tasks: KanbanTask[] = [
+      {
+        id: 101,
+        title: "Tarea #101",
+        status: "in_progress",
+        projectId: 50,
+        phaseId: 10,
+        assignees: [],
+      },
+    ];
+
+    globalThis.fetch = async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("page=1")) {
+        return new Response(
+          JSON.stringify({
+            data: page1Tasks,
+            meta: { total: 101, page: 1, limit: 100, lastPage: 2 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("page=2")) {
+        return new Response(
+          JSON.stringify({
+            data: page2Tasks,
+            meta: { total: 101, page: 2, limit: 100, lastPage: 2 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    const { getByTestId } = render(
+      <ProjectKanbanBoard
+        project={sampleProject}
+        apiUrl="http://localhost:3000/api"
+        accessToken="dummy-token"
+        onRefresh={async () => {}}
+      />,
+    );
+
+    await waitFor(() => {
+      // All 101 tasks should be loaded across columns
+      assert.equal(getByTestId("kanban-count-todo").textContent?.trim(), "100");
+      assert.equal(
+        getByTestId("kanban-count-in_progress").textContent?.trim(),
+        "1",
+      );
+      assert.ok(getByTestId("kanban-card-101"));
+    });
+  });
+
+  it("synchronizes the board when moving task to Hecho while switching tabs and updates phase and project progress", async () => {
+    const { render, fireEvent, waitFor } = await import(
+      "@testing-library/react"
+    );
+
+    const leaderMember: Member = {
+      id: 100,
+      firstNames: "Líder",
+      lastNames: "UNICORE",
+      major: "Sistemas",
+      role: "presidencia",
+    };
+
+    let projectState = { ...sampleProject };
+    let phasesState = [...samplePhases];
+
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/tasks/3/status") && init?.method === "PATCH") {
+        return new Response(JSON.stringify({ id: 3, status: "done" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    const { getByTestId, rerender } = render(
+      <ProjectDetail
+        project={projectState}
+        portfolioProjects={[]}
+        members={[]}
+        canManage={true}
+        loading={false}
+        apiUrl="http://localhost:3000/api"
+        accessToken="dummy-token"
+        currentMember={leaderMember}
+        onEdit={() => {}}
+        onArchive={async () => {}}
+        onError={() => {}}
+        onRefresh={async () => {
+          // Simulate project and phase progress recalculation upon completing task
+          phasesState = [
+            {
+              id: 10,
+              name: "Fase 1: Diseño",
+              orderIndex: 0,
+              totalTasks: 2,
+              completedTasks: 2,
+              progress: 100,
+              hasTasks: true,
+            },
+            phasesState[1],
+          ];
+          projectState = {
+            ...projectState,
+            phases: phasesState,
+            completedTasks: 2,
+            progress: 50,
+          };
+        }}
+        initialTasks={sampleTasks}
+      />,
+    );
+
+    // Switch to Tablero
+    fireEvent.click(getByTestId("project-tab-kanban"));
+
+    // Task 3 is in 'in_review'
+    const moveDoneBtn = getByTestId("kanban-move-btn-3-done");
+    assert.ok(moveDoneBtn);
+
+    // Click move to done
+    fireEvent.click(moveDoneBtn);
+
+    // Switch to General tab while saving/processing
+    fireEvent.click(getByTestId("project-tab-general"));
+    assert.ok(getByTestId("tab-content-general").className.includes("block"));
+
+    // Switch back to Tablero tab
+    fireEvent.click(getByTestId("project-tab-kanban"));
+    assert.ok(getByTestId("tab-content-kanban").className.includes("block"));
+
+    await waitFor(() => {
+      // 1. Task 3 is now in column 'done'
+      const doneColumn = getByTestId("kanban-column-done");
+      assert.ok(doneColumn.querySelector('[data-testid="kanban-card-3"]'));
+    });
+
+    // Re-render ProjectDetail with the refreshed project state
+    rerender(
+      <ProjectDetail
+        project={projectState}
+        portfolioProjects={[]}
+        members={[]}
+        canManage={true}
+        loading={false}
+        apiUrl="http://localhost:3000/api"
+        accessToken="dummy-token"
+        currentMember={leaderMember}
+        onEdit={() => {}}
+        onArchive={async () => {}}
+        onError={() => {}}
+        onRefresh={async () => {}}
+        initialTasks={sampleTasks}
+      />,
+    );
+
+    // 2. Project progress card is updated to 50 %
+    assert.equal(
+      getByTestId("project-progress-card").textContent?.includes("50 %"),
+      true,
+    );
+
+    // Switch to General tab and check phase progress
+    fireEvent.click(getByTestId("project-tab-general"));
+    const phase1Progress = getByTestId("phase-progress-10");
+    assert.equal(phase1Progress.textContent?.trim(), "100 %");
   });
 
   it("rolls back card and displays clear error banner when status update fails", async () => {

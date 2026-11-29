@@ -91,9 +91,17 @@ export function canMemberMoveTask(
   task: KanbanTask,
   project: Project,
   currentMember?: Member | null,
+  readOnly?: boolean,
 ): boolean {
   if (!currentMember) return false;
   if (project.isArchived) return false;
+  if (
+    readOnly ||
+    currentMember.readOnly ||
+    currentMember.availabilityStatus === "disabled"
+  ) {
+    return false;
+  }
 
   const role = currentMember.role?.trim().toLowerCase();
   if (role === "presidencia") return true;
@@ -132,31 +140,50 @@ export function canMemberMoveTask(
 export type ProjectKanbanProps = {
   project: Project;
   currentMember?: Member | null;
+  readOnly?: boolean;
   apiUrl: string;
   accessToken: string;
   onRefresh: (message: string) => Promise<void>;
   onError?: (message: string) => void;
   initialTasks?: KanbanTask[];
+  tasks?: KanbanTask[];
+  onTasksChange?: (tasks: KanbanTask[]) => void;
 };
 
 export function ProjectKanbanBoard({
   project,
   currentMember,
+  readOnly,
   apiUrl,
   accessToken,
   onRefresh,
   onError,
   initialTasks,
+  tasks: controlledTasks,
+  onTasksChange,
 }: ProjectKanbanProps) {
-  const [tasks, setTasks] = useState<KanbanTask[]>(initialTasks ?? []);
-  const [loading, setLoading] = useState<boolean>(!initialTasks);
+  const [internalTasks, setInternalTasks] = useState<KanbanTask[]>(
+    initialTasks ?? [],
+  );
+  const tasks = controlledTasks ?? internalTasks;
+  const isReadOnly = Boolean(readOnly || currentMember?.readOnly);
+
+  const [loading, setLoading] = useState<boolean>(
+    !initialTasks && !controlledTasks,
+  );
   const [draggedTaskId, setDraggedTaskId] = useState<number | null>(null);
   const [errorMessage, setErrorMessage] = useState<string>("");
   const [isUpdating, setIsUpdating] = useState<boolean>(false);
 
   useEffect(() => {
     if (initialTasks) {
-      setTasks(initialTasks);
+      setInternalTasks(initialTasks);
+      onTasksChange?.(initialTasks);
+    }
+  }, [initialTasks, onTasksChange]);
+
+  useEffect(() => {
+    if (initialTasks || controlledTasks) {
       return;
     }
 
@@ -164,8 +191,8 @@ export function ProjectKanbanBoard({
     async function loadTasks() {
       setLoading(true);
       try {
-        const response = await fetch(
-          `${apiUrl}/tasks?projectId=${project.id}&limit=100`,
+        const firstRes = await fetch(
+          `${apiUrl}/tasks?projectId=${project.id}&page=1&limit=100`,
           {
             headers: {
               Authorization: `Bearer ${accessToken}`,
@@ -174,17 +201,48 @@ export function ProjectKanbanBoard({
           },
         );
 
-        if (!response.ok) {
-          throw new Error(`Error ${response.status} al cargar tareas.`);
+        if (!firstRes.ok) {
+          throw new Error(`Error ${firstRes.status} al cargar tareas.`);
         }
 
-        const payload = (await response.json()) as
-          | { data: KanbanTask[] }
+        const firstPayload = (await firstRes.json()) as
+          | { data: KanbanTask[]; meta?: { lastPage: number } }
           | KanbanTask[];
-        const taskList = Array.isArray(payload) ? payload : (payload.data ?? []);
+
+        let taskList: KanbanTask[] = [];
+        let lastPage = 1;
+
+        if (Array.isArray(firstPayload)) {
+          taskList = firstPayload;
+        } else {
+          taskList = [...(firstPayload.data ?? [])];
+          lastPage = firstPayload.meta?.lastPage ?? 1;
+        }
+
+        for (let page = 2; page <= lastPage; page += 1) {
+          const nextRes = await fetch(
+            `${apiUrl}/tasks?projectId=${project.id}&page=${page}&limit=100`,
+            {
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+              },
+              cache: "no-store",
+            },
+          );
+
+          if (!nextRes.ok) {
+            throw new Error(`Error ${nextRes.status} al cargar tareas.`);
+          }
+
+          const nextPayload = (await nextRes.json()) as {
+            data: KanbanTask[];
+          };
+          taskList.push(...(nextPayload.data ?? []));
+        }
 
         if (isMounted) {
-          setTasks(taskList);
+          setInternalTasks(taskList);
+          onTasksChange?.(taskList);
         }
       } catch (err: unknown) {
         if (isMounted) {
@@ -206,14 +264,22 @@ export function ProjectKanbanBoard({
     return () => {
       isMounted = false;
     };
-  }, [project.id, apiUrl, accessToken, initialTasks, onError]);
+  }, [project.id, apiUrl, accessToken, initialTasks, controlledTasks, onError, onTasksChange]);
 
   async function handleMoveTask(taskId: number, targetStatus: TaskStatus) {
+    if (isReadOnly) {
+      const msg =
+        "Tu cuenta está inhabilitada y solo permite consultar información histórica.";
+      setErrorMessage(msg);
+      onError?.(msg);
+      return;
+    }
+
     const task = tasks.find((t) => t.id === taskId);
     if (!task) return;
     if (task.status === targetStatus) return;
 
-    if (!canMemberMoveTask(task, project, currentMember)) {
+    if (!canMemberMoveTask(task, project, currentMember, isReadOnly)) {
       const msg =
         "No tienes permiso para mover tareas asignadas a otros miembros.";
       setErrorMessage(msg);
@@ -226,7 +292,8 @@ export function ProjectKanbanBoard({
       const colFrom =
         KANBAN_COLUMNS.find((c) => c.id === task.status)?.title ?? task.status;
       const colTo =
-        KANBAN_COLUMNS.find((c) => c.id === targetStatus)?.title ?? targetStatus;
+        KANBAN_COLUMNS.find((c) => c.id === targetStatus)?.title ??
+        targetStatus;
       const msg = `No se puede mover directamente de «${colFrom}» a «${colTo}».`;
       setErrorMessage(msg);
       onError?.(msg);
@@ -234,9 +301,11 @@ export function ProjectKanbanBoard({
     }
 
     const previousTasks = [...tasks];
-    setTasks((prev) =>
-      prev.map((t) => (t.id === taskId ? { ...t, status: targetStatus } : t)),
+    const updatedTasks = tasks.map((t) =>
+      t.id === taskId ? { ...t, status: targetStatus } : t,
     );
+    setInternalTasks(updatedTasks);
+    onTasksChange?.(updatedTasks);
     setErrorMessage("");
     setIsUpdating(true);
 
@@ -267,7 +336,8 @@ export function ProjectKanbanBoard({
 
       await onRefresh("Estado de tarea actualizado.");
     } catch (err: unknown) {
-      setTasks(previousTasks);
+      setInternalTasks(previousTasks);
+      onTasksChange?.(previousTasks);
       const errorText =
         err instanceof Error
           ? err.message
@@ -315,9 +385,11 @@ export function ProjectKanbanBoard({
                   key={column.id}
                   data-testid={`kanban-column-${column.id}`}
                   onDragOver={(e: DragEvent<HTMLDivElement>) => {
+                    if (isReadOnly) return;
                     e.preventDefault();
                   }}
                   onDrop={(e: DragEvent<HTMLDivElement>) => {
+                    if (isReadOnly) return;
                     e.preventDefault();
                     const taskIdStr = e.dataTransfer.getData("text/plain");
                     const taskId = Number(taskIdStr);
@@ -352,6 +424,7 @@ export function ProjectKanbanBoard({
                           task,
                           project,
                           currentMember,
+                          isReadOnly,
                         );
                         const phaseName =
                           project.phases?.find((p) => p.id === task.phaseId)
@@ -463,7 +536,9 @@ export function ProjectKanbanBoard({
                                   data-testid={`kanban-move-disabled-${task.id}`}
                                   className="text-[11px] font-medium text-white/30"
                                 >
-                                  Sin permisos de movimiento
+                                  {isReadOnly
+                                    ? "Modo solo lectura"
+                                    : "Sin permisos de movimiento"}
                                 </span>
                               )}
                             </div>

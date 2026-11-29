@@ -350,6 +350,28 @@ export class TasksService {
       );
       this.assertProjectIsActive(project);
 
+      if (accessActor.role === AreaRole.MIEMBRO) {
+        const memberId = Number(accessActor.memberId);
+        const membership = await projectMembershipsRepository.findOne({
+          where: { projectId: project.id, memberId },
+        });
+        const isRepresentative =
+          membership &&
+          [ProjectRole.REPRESENTATIVE, ProjectRole.SUBREPRESENTATIVE].includes(
+            membership.role,
+          );
+        if (!isRepresentative) {
+          const isAssignee = await taskAssigneesRepository.findOne({
+            where: { taskId: task.id, memberId },
+          });
+          if (!isAssignee) {
+            throw new ForbiddenException(
+              'Members can only update the status of tasks assigned to them',
+            );
+          }
+        }
+      }
+
       if (
         !STATUS_TRANSITIONS[task.status].includes(updateTaskStatusDto.status)
       ) {
@@ -743,6 +765,12 @@ export class TasksService {
     projectMembershipsRepository: Repository<ProjectMembership> = this
       .projectMembershipsRepository,
   ): Promise<void> {
+    if (accessActor.readOnly && mode !== 'read') {
+      throw new ForbiddenException(
+        'Disabled accounts with read-only access cannot modify tasks',
+      );
+    }
+
     if (
       accessActor.readOnly &&
       accessActor.snapshotAt &&
