@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { JSDOM } from "jsdom";
 import type { Member, Project, ProjectPhase } from "./project-management";
-import { ProjectDetail } from "./project-management";
+import ProjectManagement, { ProjectDetail } from "./project-management";
 import type { KanbanTask } from "./project-kanban";
 import {
   canMemberMoveTask,
@@ -349,7 +349,7 @@ describe("ProjectKanban UI and ProjectDetail Tab integration", () => {
   it("switches from «General» to «Tablero» tab and renders the 4 Kanban columns", async () => {
     const { render, fireEvent } = await import("@testing-library/react");
 
-    const { getByTestId } = render(
+    const { getByTestId, queryByTestId } = render(
       <ProjectDetail
         project={sampleProject}
         portfolioProjects={[]}
@@ -366,11 +366,10 @@ describe("ProjectKanban UI and ProjectDetail Tab integration", () => {
       />,
     );
 
-    // Initial tab is General
+    // Initial tab is General (Tablero is not mounted yet)
     const tabGeneralContent = getByTestId("tab-content-general");
-    const tabKanbanContent = getByTestId("tab-content-kanban");
     assert.ok(tabGeneralContent.className.includes("block"));
-    assert.ok(tabKanbanContent.className.includes("hidden"));
+    assert.equal(queryByTestId("tab-content-kanban"), null);
 
     const tabKanban = getByTestId("project-tab-kanban");
     assert.ok(tabKanban);
@@ -378,6 +377,7 @@ describe("ProjectKanban UI and ProjectDetail Tab integration", () => {
     // Click Tablero tab
     fireEvent.click(tabKanban);
 
+    const tabKanbanContent = getByTestId("tab-content-kanban");
     assert.ok(tabGeneralContent.className.includes("hidden"));
     assert.ok(tabKanbanContent.className.includes("block"));
 
@@ -659,7 +659,7 @@ describe("ProjectKanban UI and ProjectDetail Tab integration", () => {
     });
   });
 
-  it("synchronizes the board when moving task to Hecho while switching tabs and updates phase and project progress", async () => {
+  it("synchronizes the board when moving task to Hecho while switching tabs and updates phase and project progress through ProjectManagement", async () => {
     const { render, fireEvent, waitFor } = await import(
       "@testing-library/react"
     );
@@ -672,36 +672,38 @@ describe("ProjectKanban UI and ProjectDetail Tab integration", () => {
       role: "presidencia",
     };
 
-    let projectState = { ...sampleProject };
-    let phasesState = [...samplePhases];
+    let serverProject = { ...sampleProject };
 
     globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.includes("/tasks/3/status") && init?.method === "PATCH") {
-        return new Response(JSON.stringify({ id: 3, status: "done" }), {
+      const method = init?.method ?? "GET";
+
+      if (url.includes("/projects/50") && method === "GET") {
+        return new Response(JSON.stringify(serverProject), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
       }
-      return new Response("Not found", { status: 404 });
-    };
 
-    const { getByTestId, rerender } = render(
-      <ProjectDetail
-        project={projectState}
-        portfolioProjects={[]}
-        members={[]}
-        canManage={true}
-        loading={false}
-        apiUrl="http://localhost:3000/api"
-        accessToken="dummy-token"
-        currentMember={leaderMember}
-        onEdit={() => {}}
-        onArchive={async () => {}}
-        onError={() => {}}
-        onRefresh={async () => {
-          // Simulate project and phase progress recalculation upon completing task
-          phasesState = [
+      if (url.includes("/tasks?") && method === "GET") {
+        return new Response(
+          JSON.stringify({
+            data: sampleTasks,
+            meta: { total: 4, page: 1, limit: 100, lastPage: 1 },
+          }),
+          {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          },
+        );
+      }
+
+      if (url.includes("/tasks/3/status") && method === "PATCH") {
+        serverProject = {
+          ...serverProject,
+          completedTasks: 2,
+          progress: 50,
+          phases: [
             {
               id: 10,
               name: "Fase 1: Diseño",
@@ -711,72 +713,236 @@ describe("ProjectKanban UI and ProjectDetail Tab integration", () => {
               progress: 100,
               hasTasks: true,
             },
-            phasesState[1],
-          ];
-          projectState = {
-            ...projectState,
-            phases: phasesState,
-            completedTasks: 2,
-            progress: 50,
-          };
-        }}
-        initialTasks={sampleTasks}
+            samplePhases[1],
+          ],
+        };
+        return new Response(JSON.stringify({ id: 3, status: "done" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+
+      return new Response("Not found", { status: 404 });
+    };
+
+    const { getByTestId, getByRole } = render(
+      <ProjectManagement
+        projects={[sampleProject]}
+        areas={[{ id: 1, name: "Área 1" }]}
+        members={[leaderMember]}
+        accessToken="dummy-token"
+        apiUrl="http://localhost:3000/api"
+        currentRole="presidencia"
+        currentMember={leaderMember}
+        onProjectsChanged={async () => {}}
       />,
     );
 
-    // Switch to Tablero
+    // 1. Open project detail
+    fireEvent.click(getByRole("button", { name: /Ver detalle/ }));
+    await waitFor(() => {
+      assert.ok(getByTestId("tab-content-general"));
+    });
+
+    // 2. Open Tablero tab
     fireEvent.click(getByTestId("project-tab-kanban"));
+    await waitFor(() => {
+      assert.ok(getByTestId("kanban-move-btn-3-done"));
+    });
 
-    // Task 3 is in 'in_review'
-    const moveDoneBtn = getByTestId("kanban-move-btn-3-done");
-    assert.ok(moveDoneBtn);
+    // 3. Move task 3 to done
+    fireEvent.click(getByTestId("kanban-move-btn-3-done"));
 
-    // Click move to done
-    fireEvent.click(moveDoneBtn);
-
-    // Switch to General tab while saving/processing
+    // 4. Switch to General while saving
     fireEvent.click(getByTestId("project-tab-general"));
     assert.ok(getByTestId("tab-content-general").className.includes("block"));
 
-    // Switch back to Tablero tab
+    // 5. Switch back to Tablero
     fireEvent.click(getByTestId("project-tab-kanban"));
     assert.ok(getByTestId("tab-content-kanban").className.includes("block"));
 
+    // 6. Verify task remains in Hecho column
     await waitFor(() => {
-      // 1. Task 3 is now in column 'done'
       const doneColumn = getByTestId("kanban-column-done");
       assert.ok(doneColumn.querySelector('[data-testid="kanban-card-3"]'));
     });
 
-    // Re-render ProjectDetail with the refreshed project state
-    rerender(
+    // 7. Verify project progress updated to 50 % without manual rerender
+    await waitFor(() => {
+      assert.equal(
+        getByTestId("project-progress-card").textContent?.includes("50 %"),
+        true,
+      );
+    });
+
+    // 8. Switch to General tab and verify phase 1 is 100 %
+    fireEvent.click(getByTestId("project-tab-general"));
+    const phase1Progress = getByTestId("phase-progress-10");
+    assert.equal(phase1Progress.textContent?.trim(), "100 %");
+  });
+
+  it("does not overwrite active project view if user opened another project while task was saving", async () => {
+    const { render, fireEvent, waitFor } = await import(
+      "@testing-library/react"
+    );
+
+    const leaderMember: Member = {
+      id: 100,
+      firstNames: "Líder",
+      lastNames: "UNICORE",
+      major: "Sistemas",
+      role: "presidencia",
+    };
+
+    const projectA = { ...sampleProject, id: 50, name: "Proyecto A" };
+    const projectB = { ...sampleProject, id: 60, name: "Proyecto B" };
+
+    let resolvePatchStatus: ((val: Response) => void) | null = null;
+    const patchPromise = new Promise<Response>((resolve) => {
+      resolvePatchStatus = resolve;
+    });
+
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url.includes("/projects/50") && method === "GET") {
+        return new Response(JSON.stringify(projectA), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/projects/60") && method === "GET") {
+        return new Response(JSON.stringify(projectB), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/tasks?projectId=50") && method === "GET") {
+        return new Response(
+          JSON.stringify({
+            data: sampleTasks,
+            meta: { total: 4, page: 1, limit: 100, lastPage: 1 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/tasks?projectId=60") && method === "GET") {
+        return new Response(
+          JSON.stringify({
+            data: [],
+            meta: { total: 0, page: 1, limit: 100, lastPage: 1 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/tasks/3/status") && method === "PATCH") {
+        return patchPromise;
+      }
+
+      return new Response("Not found", { status: 404 });
+    };
+
+    const { getByTestId, getAllByRole, getByRole, findByText } = render(
+      <ProjectManagement
+        projects={[projectA, projectB]}
+        areas={[{ id: 1, name: "Área 1" }]}
+        members={[leaderMember]}
+        accessToken="dummy-token"
+        apiUrl="http://localhost:3000/api"
+        currentRole="presidencia"
+        currentMember={leaderMember}
+        onProjectsChanged={async () => {}}
+      />,
+    );
+
+    // Open Project A
+    const detailButtons = getAllByRole("button", { name: /Ver detalle/ });
+    fireEvent.click(detailButtons[0]);
+    await findByText("Proyecto A");
+
+    // Open Tablero and start moving task 3
+    fireEvent.click(getByTestId("project-tab-kanban"));
+    await waitFor(() => assert.ok(getByTestId("kanban-move-btn-3-done")));
+    fireEvent.click(getByTestId("kanban-move-btn-3-done"));
+
+    // While save is in-flight, go back to list and open Project B
+    fireEvent.click(getByRole("button", { name: /Volver a proyectos/ }));
+    await waitFor(() => {
+      assert.equal(getAllByRole("button", { name: /Ver detalle/ }).length, 2);
+    });
+
+    const updatedDetailButtons = getAllByRole("button", { name: /Ver detalle/ });
+    fireEvent.click(updatedDetailButtons[1]);
+    await findByText("Proyecto B");
+
+    // Resolve the in-flight patch and refresh for Project A
+    resolvePatchStatus!(
+      new Response(JSON.stringify({ id: 3, status: "done" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    // Give time to ensure any background promise settles
+    await new Promise((r) => setTimeout(r, 60));
+
+    // View should remain on Proyecto B and not jump back to Proyecto A
+    assert.ok(document.querySelector("h1")?.textContent?.includes("Proyecto B"));
+  });
+
+  it("defers loading tasks until Tablero tab is opened, keeping General free of task errors", async () => {
+    const { render, fireEvent } = await import(
+      "@testing-library/react"
+    );
+
+    let tasksRequested = false;
+    let errorReported = "";
+
+    globalThis.fetch = async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/tasks?")) {
+        tasksRequested = true;
+        return new Response("Database error", { status: 500 });
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    const { queryByTestId, getByTestId } = render(
       <ProjectDetail
-        project={projectState}
+        project={sampleProject}
         portfolioProjects={[]}
         members={[]}
         canManage={true}
         loading={false}
         apiUrl="http://localhost:3000/api"
         accessToken="dummy-token"
-        currentMember={leaderMember}
+        onError={(err) => {
+          errorReported = err;
+        }}
+        onRefresh={async () => {}}
         onEdit={() => {}}
         onArchive={async () => {}}
-        onError={() => {}}
-        onRefresh={async () => {}}
-        initialTasks={sampleTasks}
       />,
     );
 
-    // 2. Project progress card is updated to 50 %
-    assert.equal(
-      getByTestId("project-progress-card").textContent?.includes("50 %"),
-      true,
-    );
+    // In General tab initially: Kanban board is NOT mounted, no tasks requested, no error reported
+    assert.equal(tasksRequested, false);
+    assert.equal(errorReported, "");
+    assert.equal(queryByTestId("project-kanban-board"), null);
 
-    // Switch to General tab and check phase progress
+    // Click Tablero tab: now it mounts and loads tasks
+    fireEvent.click(getByTestId("project-tab-kanban"));
+
+    // Tasks requested and failed, reporting error
+    await (await import("@testing-library/react")).waitFor(() => {
+      assert.equal(tasksRequested, true);
+      assert.match(errorReported, /Error 500/);
+    });
+
+    // Switching back to General keeps Tablero mounted (hidden)
     fireEvent.click(getByTestId("project-tab-general"));
-    const phase1Progress = getByTestId("phase-progress-10");
-    assert.equal(phase1Progress.textContent?.trim(), "100 %");
+    assert.ok(getByTestId("tab-content-kanban").className.includes("hidden"));
   });
 
   it("rolls back card and displays clear error banner when status update fails", async () => {
