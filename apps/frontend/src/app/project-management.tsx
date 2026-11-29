@@ -6,6 +6,7 @@ import {
   ReactNode,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { formatProjectProgress, ProgressBar } from "./project-progress";
@@ -392,13 +393,20 @@ export default function ProjectManagement({
     };
   }, [accessToken, apiUrl, selectedProjectId]);
 
+  const selectedProjectIdRef = useRef(selectedProjectId);
+  useEffect(() => {
+    selectedProjectIdRef.current = selectedProjectId;
+  }, [selectedProjectId]);
+
   const refreshDetail = async (projectId: number) => {
     const detail = await requestJson<Project>(
       apiUrl,
       accessToken,
       `/projects/${projectId}`,
     );
-    setProjectDetail(detail);
+    if (selectedProjectIdRef.current === projectId) {
+      setProjectDetail(detail);
+    }
   };
 
   const runMutation = async (
@@ -887,6 +895,9 @@ export function ProjectDetail({
   initialTasks?: KanbanTask[];
 }) {
   const [activeTab, setActiveTab] = useState<"general" | "kanban">(initialTab);
+  const [hasVisitedKanban, setHasVisitedKanban] = useState<boolean>(
+    initialTab === "kanban",
+  );
 
   return (
     <div>
@@ -982,7 +993,10 @@ export function ProjectDetail({
           role="tab"
           aria-selected={activeTab === "kanban"}
           data-testid="project-tab-kanban"
-          onClick={() => setActiveTab("kanban")}
+          onClick={() => {
+            setActiveTab("kanban");
+            setHasVisitedKanban(true);
+          }}
           className={`border-b-2 px-4 py-2 text-sm font-bold transition-colors ${
             activeTab === "kanban"
               ? "border-[#7478ff] text-white"
@@ -1040,21 +1054,23 @@ export function ProjectDetail({
         )}
       </div>
 
-      <div
-        className={activeTab === "kanban" ? "block" : "hidden"}
-        data-testid="tab-content-kanban"
-      >
-        <ProjectKanbanBoard
-          project={project}
-          currentMember={currentMember}
-          readOnly={currentMember?.readOnly}
-          apiUrl={apiUrl}
-          accessToken={accessToken}
-          onRefresh={onRefresh}
-          onError={onError}
-          initialTasks={initialTasks}
-        />
-      </div>
+      {hasVisitedKanban && (
+        <div
+          className={activeTab === "kanban" ? "block" : "hidden"}
+          data-testid="tab-content-kanban"
+        >
+          <ProjectKanbanBoard
+            project={project}
+            currentMember={currentMember}
+            readOnly={currentMember?.readOnly}
+            apiUrl={apiUrl}
+            accessToken={accessToken}
+            onRefresh={onRefresh}
+            onError={onError}
+            initialTasks={initialTasks}
+          />
+        </div>
+      )}
     </div>
   );
 }
