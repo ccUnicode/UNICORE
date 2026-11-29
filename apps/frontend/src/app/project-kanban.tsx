@@ -137,6 +137,63 @@ export function canMemberMoveTask(
   return false;
 }
 
+export async function loadAllProjectTasks(
+  apiUrl: string,
+  accessToken: string,
+  projectId: number,
+): Promise<KanbanTask[]> {
+  const firstRes = await fetch(
+    `${apiUrl}/tasks?projectId=${projectId}&page=1&limit=100`,
+    {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+      cache: "no-store",
+    },
+  );
+
+  if (!firstRes.ok) {
+    throw new Error(`Error ${firstRes.status} al cargar tareas.`);
+  }
+
+  const firstPayload = (await firstRes.json()) as
+    | { data: KanbanTask[]; meta?: { lastPage: number } }
+    | KanbanTask[];
+
+  let taskList: KanbanTask[] = [];
+  let lastPage = 1;
+
+  if (Array.isArray(firstPayload)) {
+    taskList = firstPayload;
+  } else {
+    taskList = [...(firstPayload.data ?? [])];
+    lastPage = firstPayload.meta?.lastPage ?? 1;
+  }
+
+  for (let page = 2; page <= lastPage; page += 1) {
+    const nextRes = await fetch(
+      `${apiUrl}/tasks?projectId=${projectId}&page=${page}&limit=100`,
+      {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+        cache: "no-store",
+      },
+    );
+
+    if (!nextRes.ok) {
+      throw new Error(`Error ${nextRes.status} al cargar tareas.`);
+    }
+
+    const nextPayload = (await nextRes.json()) as {
+      data: KanbanTask[];
+    };
+    taskList.push(...(nextPayload.data ?? []));
+  }
+
+  return taskList;
+}
+
 export type ProjectKanbanProps = {
   project: Project;
   currentMember?: Member | null;
@@ -146,8 +203,6 @@ export type ProjectKanbanProps = {
   onRefresh: (message: string) => Promise<void>;
   onError?: (message: string) => void;
   initialTasks?: KanbanTask[];
-  tasks?: KanbanTask[];
-  onTasksChange?: (tasks: KanbanTask[]) => void;
 };
 
 export function ProjectKanbanBoard({
@@ -159,92 +214,35 @@ export function ProjectKanbanBoard({
   onRefresh,
   onError,
   initialTasks,
-  tasks: controlledTasks,
-  onTasksChange,
 }: ProjectKanbanProps) {
-  const [internalTasks, setInternalTasks] = useState<KanbanTask[]>(
-    initialTasks ?? [],
-  );
-  const tasks = controlledTasks ?? internalTasks;
+  const [tasks, setTasks] = useState<KanbanTask[]>(initialTasks ?? []);
   const isReadOnly = Boolean(readOnly || currentMember?.readOnly);
 
-  const [loading, setLoading] = useState<boolean>(
-    !initialTasks && !controlledTasks,
-  );
+  const [loading, setLoading] = useState<boolean>(!initialTasks);
   const [draggedTaskId, setDraggedTaskId] = useState<number | null>(null);
   const [errorMessage, setErrorMessage] = useState<string>("");
   const [isUpdating, setIsUpdating] = useState<boolean>(false);
 
   useEffect(() => {
     if (initialTasks) {
-      setInternalTasks(initialTasks);
-      onTasksChange?.(initialTasks);
+      setTasks(initialTasks);
     }
-  }, [initialTasks, onTasksChange]);
+  }, [initialTasks]);
 
   useEffect(() => {
-    if (initialTasks || controlledTasks) {
+    if (initialTasks) {
       return;
     }
 
     let isMounted = true;
-    async function loadTasks() {
-      setLoading(true);
-      try {
-        const firstRes = await fetch(
-          `${apiUrl}/tasks?projectId=${project.id}&page=1&limit=100`,
-          {
-            headers: {
-              Authorization: `Bearer ${accessToken}`,
-            },
-            cache: "no-store",
-          },
-        );
-
-        if (!firstRes.ok) {
-          throw new Error(`Error ${firstRes.status} al cargar tareas.`);
-        }
-
-        const firstPayload = (await firstRes.json()) as
-          | { data: KanbanTask[]; meta?: { lastPage: number } }
-          | KanbanTask[];
-
-        let taskList: KanbanTask[] = [];
-        let lastPage = 1;
-
-        if (Array.isArray(firstPayload)) {
-          taskList = firstPayload;
-        } else {
-          taskList = [...(firstPayload.data ?? [])];
-          lastPage = firstPayload.meta?.lastPage ?? 1;
-        }
-
-        for (let page = 2; page <= lastPage; page += 1) {
-          const nextRes = await fetch(
-            `${apiUrl}/tasks?projectId=${project.id}&page=${page}&limit=100`,
-            {
-              headers: {
-                Authorization: `Bearer ${accessToken}`,
-              },
-              cache: "no-store",
-            },
-          );
-
-          if (!nextRes.ok) {
-            throw new Error(`Error ${nextRes.status} al cargar tareas.`);
-          }
-
-          const nextPayload = (await nextRes.json()) as {
-            data: KanbanTask[];
-          };
-          taskList.push(...(nextPayload.data ?? []));
-        }
-
+    setLoading(true);
+    loadAllProjectTasks(apiUrl, accessToken, project.id)
+      .then((taskList) => {
         if (isMounted) {
-          setInternalTasks(taskList);
-          onTasksChange?.(taskList);
+          setTasks(taskList);
         }
-      } catch (err: unknown) {
+      })
+      .catch((err: unknown) => {
         if (isMounted) {
           const msg =
             err instanceof Error
@@ -253,18 +251,17 @@ export function ProjectKanbanBoard({
           setErrorMessage(msg);
           onError?.(msg);
         }
-      } finally {
+      })
+      .finally(() => {
         if (isMounted) {
           setLoading(false);
         }
-      }
-    }
+      });
 
-    void loadTasks();
     return () => {
       isMounted = false;
     };
-  }, [project.id, apiUrl, accessToken, initialTasks, controlledTasks, onError, onTasksChange]);
+  }, [project.id, apiUrl, accessToken, initialTasks, onError]);
 
   async function handleMoveTask(taskId: number, targetStatus: TaskStatus) {
     if (isReadOnly) {
@@ -304,8 +301,7 @@ export function ProjectKanbanBoard({
     const updatedTasks = tasks.map((t) =>
       t.id === taskId ? { ...t, status: targetStatus } : t,
     );
-    setInternalTasks(updatedTasks);
-    onTasksChange?.(updatedTasks);
+    setTasks(updatedTasks);
     setErrorMessage("");
     setIsUpdating(true);
 
@@ -336,8 +332,7 @@ export function ProjectKanbanBoard({
 
       await onRefresh("Estado de tarea actualizado.");
     } catch (err: unknown) {
-      setInternalTasks(previousTasks);
-      onTasksChange?.(previousTasks);
+      setTasks(previousTasks);
       const errorText =
         err instanceof Error
           ? err.message
