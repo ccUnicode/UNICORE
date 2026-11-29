@@ -36,6 +36,7 @@ type Member = {
   memberships?: AreaMembership[];
   role: string;
   isEligible?: boolean;
+  readOnly?: boolean;
 };
 
 type ProjectStatus =
@@ -472,8 +473,16 @@ export default function TaskManagement({
   }, [currentMember, activeProjectDetails, selectedProject, selectedProjectMembership]);
 
   const canChangeStatus = useMemo(() => {
+    if (!taskDetail || !currentMember) return false;
+    if (
+      currentMember.readOnly ||
+      currentMember.availabilityStatus === "disabled"
+    ) {
+      return false;
+    }
     const projectToUse = activeProjectDetails || selectedProject;
-    if (!currentMember || !projectToUse) return false;
+    if (!projectToUse || projectToUse.isArchived) return false;
+
     const role = currentMember.role?.toLowerCase();
     if (role === "presidencia") return true;
     if (role === "directiva_de_area") {
@@ -481,8 +490,25 @@ export default function TaskManagement({
       const pAreaId = projectToUse.areaId ?? projectToUse.area?.id;
       return pAreaId !== undefined && myAreaIds.includes(pAreaId);
     }
-    return !!selectedProjectMembership;
-  }, [currentMember, activeProjectDetails, selectedProject, selectedProjectMembership]);
+    if (selectedProjectMembership) {
+      const pRole = selectedProjectMembership.role;
+      if (pRole === "representative" || pRole === "subrepresentative") {
+        return true;
+      }
+      return (
+        taskDetail.assignees?.some(
+          (a) => a.memberId === currentMember.id || a.member?.id === currentMember.id,
+        ) ?? false
+      );
+    }
+    return false;
+  }, [
+    currentMember,
+    activeProjectDetails,
+    selectedProject,
+    selectedProjectMembership,
+    taskDetail,
+  ]);
 
   // Project team members (for assignments)
   const projectMembers = useMemo(() => {
