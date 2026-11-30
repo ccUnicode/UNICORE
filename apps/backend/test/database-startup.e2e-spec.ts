@@ -155,6 +155,45 @@ describe('production database startup (PostgreSQL)', () => {
     }
   });
 
+  it('limits transactions and discards connections after a client read timeout', async () => {
+    const config = new ConfigService({
+      NODE_ENV: 'production',
+      DATABASE_URL: await createDatabase(),
+      DATABASE_SSL: 'false',
+      DATABASE_MIGRATIONS_RUN: 'false',
+      DATABASE_POOL_MAX: '1',
+    });
+    const options = databaseOptions(config);
+    const ds = new DataSource({
+      ...options,
+      extra: { ...options.extra, query_timeout: 750 },
+    });
+    connections.push(ds);
+    await ds.initialize();
+
+    const defaultTimeout = await ds.query<unknown>('SHOW statement_timeout');
+    await ds.transaction(async (manager) => {
+      expect(await manager.query('SHOW statement_timeout')).toEqual([
+        { statement_timeout: '25s' },
+      ]);
+    });
+    expect(await ds.query('SHOW statement_timeout')).toEqual(defaultTimeout);
+
+    const [{ pid: oldPid }] = await ds.query<{ pid: number }[]>(
+      'SELECT pg_backend_pid() AS pid',
+    );
+    await expect(
+      ds.transaction(async (manager) => {
+        await manager.query('SELECT pg_sleep(1)');
+      }),
+    ).rejects.toThrow('Query read timeout');
+
+    const [{ pid: newPid }] = await ds.query<{ pid: number }[]>(
+      'SELECT pg_backend_pid() AS pid',
+    );
+    expect(newPid).not.toBe(oldPid);
+  });
+
   it('edits, reorders and restores a project with one pool connection', async () => {
     const env = { ...process.env };
     const bootstrapSecret = 'project-pool-test-secret-at-least-32-characters';

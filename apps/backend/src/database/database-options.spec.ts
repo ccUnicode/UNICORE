@@ -1,6 +1,7 @@
 import { ConfigService } from '@nestjs/config';
 import { databaseOptions } from './database-options';
 import { deploymentOptions } from './deployment-options';
+import { PostgresQueryTimeoutSubscriber } from './postgres-query-timeout.subscriber';
 
 describe('database environment policy', () => {
   let originalEnvironment: NodeJS.ProcessEnv;
@@ -49,6 +50,7 @@ describe('database environment policy', () => {
         idleTimeoutMillis: 10_000,
         query_timeout: 30_000,
       },
+      subscribers: [PostgresQueryTimeoutSubscriber],
     });
   });
 
@@ -91,6 +93,7 @@ describe('database environment policy', () => {
       migrationsRun: false,
     });
     expect(options.extra).not.toHaveProperty('query_timeout');
+    expect(options.subscribers).toBeUndefined();
   });
 
   it('fails deployment without the direct URL instead of using the runtime URL', () => {

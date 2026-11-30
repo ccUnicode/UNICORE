@@ -12,6 +12,7 @@ import { AddMemberDisabledSnapshotCutoff1787788800006 } from '../migrations/1787
 import { NormalizeSearchableText1787788800007 } from '../migrations/1787788800007-NormalizeSearchableText';
 import { FinalizeSearchNormalization1787788800008 } from '../migrations/1787788800008-FinalizeSearchNormalization';
 import { MigrateDefaultProjectPhasesToSpanish1787788800009 } from '../migrations/1787788800009-MigrateDefaultProjectPhasesToSpanish';
+import { PostgresQueryTimeoutSubscriber } from './postgres-query-timeout.subscriber';
 
 export const databaseMigrations = [
   InitializeSchema1787788799998,
@@ -60,6 +61,9 @@ export function databaseOptions(
       ...(limitQueryDuration ? { query_timeout: 30_000 } : {}),
       ...(poolMax === undefined ? {} : { max: Number(poolMax) }),
     },
+    ...(limitQueryDuration
+      ? { subscribers: [PostgresQueryTimeoutSubscriber] }
+      : {}),
     migrations: databaseMigrations,
     ssl:
       config.get<string>('DATABASE_SSL') === 'true'
