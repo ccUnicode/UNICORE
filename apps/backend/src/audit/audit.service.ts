@@ -43,10 +43,14 @@ export class AuditService {
       metadata?: Record<string, any>;
     },
     entityManager?: EntityManager,
+    { required = false } = {},
   ): Promise<void> {
     try {
       const actorId = Number(accessActor.memberId);
       if (!Number.isSafeInteger(actorId) || actorId < 1) {
+        if (required) {
+          throw new ForbiddenException('Missing audit actor');
+        }
         return; // Skip system/anonymous actions
       }
 
@@ -81,6 +85,9 @@ export class AuditService {
 
       await auditRepo.save(event);
     } catch (error) {
+      if (required) {
+        throw error;
+      }
       this.logger.error(
         `Failed to record audit event for ${data.entityType}:${data.entityId} (${data.action})`,
         error instanceof Error ? error.stack : String(error),

@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Repository } from 'typeorm';
+import { AuditService } from '../audit/audit.service';
 import { AreaRole } from '../common/enums/area-role.enum';
 import { MemberActivityStatus } from '../members/enums/member-activity-status.enum';
 import { MemberAvailabilityStatus } from '../members/enums/member-availability-status.enum';
@@ -52,6 +53,7 @@ describe('AuthService', () => {
   const tokenService = {
     sign: jest.fn(),
   } as unknown as AuthTokenService;
+  const auditService = { record: jest.fn() } as unknown as AuditService;
   const bootstrapSecret = 'bootstrap-secret-that-is-at-least-32-characters';
   const config = {
     get: jest.fn((key: string) =>
@@ -77,6 +79,7 @@ describe('AuthService', () => {
       passwordService,
       tokenService,
       config,
+      auditService,
     );
   });
 
@@ -400,16 +403,15 @@ describe('AuthService', () => {
     ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
-  it('increments the session version when changing a password', async () => {
+  it('increments the session version and records the password change', async () => {
     jest.mocked(membersRepository.findOne).mockResolvedValue({
       id: 7,
       sessionVersion: 5,
     } as Member);
     jest.mocked(passwordService.hash).mockResolvedValue('new-hash');
 
-    await expect(service.setPassword(7, 'a-new-secure-password')).resolves.toBe(
-      6,
-    );
+    const actor = { role: AreaRole.PRESIDENCIA, memberId: '1' };
+    await service.setMemberPassword(7, 'a-new-secure-password', actor);
     expect(membersRepository.findOne).toHaveBeenCalledWith({
       where: { id: 7 },
       lock: { mode: 'pessimistic_write' },
@@ -418,5 +420,11 @@ describe('AuthService', () => {
       passwordHash: 'new-hash',
       sessionVersion: 6,
     });
+    expect(auditService.record).toHaveBeenCalledWith(
+      actor,
+      { action: 'set_password', entityType: 'Member', entityId: 7 },
+      entityManager,
+      { required: true },
+    );
   });
 });

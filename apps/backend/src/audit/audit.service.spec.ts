@@ -107,6 +107,18 @@ describe('AuditService', () => {
         }),
       ).resolves.not.toThrow();
     });
+
+    it('propagates storage errors for required audit events', async () => {
+      auditRepo.save.mockRejectedValue(new Error('DB failure'));
+      await expect(
+        service.record(
+          actor,
+          { action: 'set_password', entityType: 'Member', entityId: 10 },
+          undefined,
+          { required: true },
+        ),
+      ).rejects.toThrow('DB failure');
+    });
   });
 
   describe('findAll', () => {
