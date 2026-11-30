@@ -164,9 +164,10 @@ describe('production database startup (PostgreSQL)', () => {
       DATABASE_POOL_MAX: '1',
     });
     const options = databaseOptions(config);
+    const poolOptions = options.extra as Record<string, unknown>;
     const ds = new DataSource({
       ...options,
-      extra: { ...options.extra, query_timeout: 750 },
+      extra: { ...poolOptions, query_timeout: 750 },
     });
     connections.push(ds);
     await ds.initialize();
