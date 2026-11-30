@@ -53,6 +53,10 @@ describe('AppController (e2e)', () => {
     sequence += 1;
     return `${Date.now()}-${sequence}`;
   };
+  const nextStudentCode = () =>
+    String(Date.now()).slice(-6) +
+    String(++sequence % 100).padStart(2, '0') +
+    'A';
 
   const createMemberPayload = (
     overrides: Partial<CreateMemberPayload> = {},
@@ -60,7 +64,7 @@ describe('AppController (e2e)', () => {
     const suffix = nextSuffix();
 
     return {
-      studentCode: `SC-${suffix}`,
+      studentCode: nextStudentCode(),
       firstNames: `Member${suffix}`,
       lastNames: 'Testing',
       major: 'Software Engineering',
@@ -115,7 +119,7 @@ describe('AppController (e2e)', () => {
     const body = response.body as MemberResponse;
 
     expect(body.institution).toBe('UNI');
-    expect(body.studentCode).toMatch(/^SC-/);
+    expect(body.studentCode).toMatch(/^[0-9]{8}[A-Z]$/);
   });
 
   it('normalizes institution before persisting the member', async () => {
@@ -174,7 +178,7 @@ describe('AppController (e2e)', () => {
   });
 
   it('rejects duplicated student code within the same institution', async () => {
-    const studentCode = `SC-${nextSuffix()}`;
+    const studentCode = nextStudentCode();
     const payload = createMemberPayload({
       institution: 'UNI',
       studentCode,
@@ -187,13 +191,12 @@ describe('AppController (e2e)', () => {
 
     const duplicateResponse = await request(getApp().getHttpServer())
       .post('/members')
-      .send({
-        ...createMemberPayload({
+      .send(
+        createMemberPayload({
           institution: 'UNI',
-          studentCode,
+          studentCode: studentCode.toLowerCase(),
         }),
-        studentCode,
-      })
+      )
       .expect(409);
 
     const body = duplicateResponse.body as ErrorResponse;
@@ -203,33 +206,15 @@ describe('AppController (e2e)', () => {
     );
   });
 
-  it('allows the same student code in different institutions', async () => {
-    const studentCode = `SC-${nextSuffix()}`;
-
+  it('rejects a student code for a member from another institution', async () => {
     await request(getApp().getHttpServer())
       .post('/members')
       .send(
         createMemberPayload({
-          institution: 'PUCP',
-          studentCode,
-        }),
-      )
-      .expect(201);
-
-    const secondResponse = await request(getApp().getHttpServer())
-      .post('/members')
-      .send(
-        createMemberPayload({
           institution: 'ULIMA',
-          studentCode,
         }),
       )
-      .expect(201);
-
-    const body = secondResponse.body as MemberResponse;
-
-    expect(body.institution).toBe('ULIMA');
-    expect(body.studentCode).toBe(studentCode);
+      .expect(400);
   });
 
   it('allows multiple external members without student code', async () => {

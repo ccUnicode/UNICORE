@@ -31,6 +31,11 @@ import { MemberResponse } from './dto/member-response.dto';
 import { UpdateMemberDto } from './dto/update-member.dto';
 import { MemberAvailabilityStatus } from './enums/member-availability-status.enum';
 import { DisabledAccessSnapshot, Member } from './member.entity';
+import {
+  normalizeUniStudentCode,
+  UNI_STUDENT_CODE_ERROR,
+  UNI_STUDENT_CODE_PATTERN,
+} from './uni-student-code';
 import { toMemberResponse } from './utils/member-response.util';
 import { AuditService } from '../audit/audit.service';
 import { MemberActivityService } from './member-activity.service';
@@ -74,6 +79,10 @@ export class MembersService {
     delete sanitizedDto.availabilityStatus;
     delete sanitizedDto.activityStatus;
     const { skills, areaId, ...restDto } = sanitizedDto;
+    const studentCode = this.validateStudentCode(
+      restDto.institution,
+      restDto.studentCode,
+    );
     const membersRepository = entityManager.getRepository(Member);
     const skillsRepository = entityManager.getRepository(Skill);
     const areasRepository = entityManager.getRepository(Area);
@@ -88,6 +97,7 @@ export class MembersService {
 
     const member = membersRepository.create({
       ...restDto,
+      studentCode,
       skills: resolvedSkills,
     } as DeepPartial<Member>);
 
@@ -174,7 +184,14 @@ export class MembersService {
       throw new NotFoundException(`Member with ID ${id} not found`);
     }
 
+    const studentCode = this.validateStudentCode(
+      profileUpdates.institution ?? member.institution,
+      profileUpdates.studentCode === undefined
+        ? member.studentCode
+        : profileUpdates.studentCode,
+    );
     Object.assign(member, profileUpdates);
+    member.studentCode = studentCode;
 
     if (skills !== undefined) {
       member.skills = await this.resolveSkills(skills, skillsRepository);
@@ -542,6 +559,26 @@ export class MembersService {
       newSkills.length > 0 ? await skillsRepository.save(newSkills) : [];
 
     return [...existingSkills, ...savedNewSkills];
+  }
+
+  private validateStudentCode(
+    institution: string,
+    studentCode?: string | null,
+  ): string | null {
+    const normalizedCode = normalizeUniStudentCode(studentCode ?? '');
+    if (institution === 'UNI') {
+      if (!UNI_STUDENT_CODE_PATTERN.test(normalizedCode)) {
+        throw new BadRequestException(UNI_STUDENT_CODE_ERROR);
+      }
+      return normalizedCode;
+    }
+
+    if (normalizedCode) {
+      throw new BadRequestException(
+        'El código UNI solo se registra para miembros de la UNI.',
+      );
+    }
+    return null;
   }
 
   private async validateActiveAreaExists(

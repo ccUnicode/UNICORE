@@ -38,10 +38,8 @@ export class UpdateMemberDto {
   @IsOptional()
   institution?: string;
 
-  @Transform(trimString)
-  @IsString()
-  @Length(1, 20)
   @IsOptional()
+  @IsString()
   studentCode?: string | null;
 
   @Transform(trimString)
