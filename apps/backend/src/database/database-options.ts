@@ -30,6 +30,7 @@ export const databaseMigrations = [
 
 export function databaseOptions(
   config: ConfigService,
+  { limitQueryDuration = true } = {},
 ): PostgresConnectionOptions {
   const local = config.get<string>('NODE_ENV') === 'development';
   const migrationsRun = config.get<string>('DATABASE_MIGRATIONS_RUN');
@@ -53,7 +54,12 @@ export function databaseOptions(
     synchronize: local,
     migrationsRun:
       migrationsRun === undefined ? !local : migrationsRun === 'true',
-    ...(poolMax === undefined ? {} : { extra: { max: Number(poolMax) } }),
+    extra: {
+      connectionTimeoutMillis: 10_000,
+      idleTimeoutMillis: 10_000,
+      ...(limitQueryDuration ? { query_timeout: 30_000 } : {}),
+      ...(poolMax === undefined ? {} : { max: Number(poolMax) }),
+    },
     migrations: databaseMigrations,
     ssl:
       config.get<string>('DATABASE_SSL') === 'true'

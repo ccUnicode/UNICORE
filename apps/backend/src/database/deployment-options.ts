@@ -10,7 +10,7 @@ export function deploymentOptions(
     throw new Error('DATABASE_URL_UNPOOLED is required for migration:deploy');
   }
   return {
-    ...databaseOptions(config),
+    ...databaseOptions(config, { limitQueryDuration: false }),
     url,
     synchronize: false,
     migrationsRun: false,

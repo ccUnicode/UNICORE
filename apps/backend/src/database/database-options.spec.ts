@@ -43,7 +43,12 @@ describe('database environment policy', () => {
     expect(databaseOptions(config)).toMatchObject({
       synchronize: false,
       migrationsRun: false,
-      extra: { max: 2 },
+      extra: {
+        max: 2,
+        connectionTimeoutMillis: 10_000,
+        idleTimeoutMillis: 10_000,
+        query_timeout: 30_000,
+      },
     });
   });
 
@@ -51,7 +56,9 @@ describe('database environment policy', () => {
     expect(
       databaseOptions(new ConfigService({ DATABASE_MIGRATIONS_RUN: 'true' })),
     ).toMatchObject({ migrationsRun: true });
-    expect(databaseOptions(new ConfigService()).extra).toBeUndefined();
+    expect(databaseOptions(new ConfigService()).extra).not.toHaveProperty(
+      'max',
+    );
   });
 
   it.each(['', 'yes', '0'])('rejects invalid migration policy %j', (value) => {
@@ -83,6 +90,7 @@ describe('database environment policy', () => {
       synchronize: false,
       migrationsRun: false,
     });
+    expect(options.extra).not.toHaveProperty('query_timeout');
   });
 
   it('fails deployment without the direct URL instead of using the runtime URL', () => {
