@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { JSDOM } from "jsdom";
-import type { Member, Project } from "./dashboard.types";
+import type { Member, OwnProject } from "./dashboard.types";
 
 describe("ProfileView (Mi perfil - FR-15)", () => {
   let dom: JSDOM;
@@ -85,37 +85,15 @@ describe("ProfileView (Mi perfil - FR-15)", () => {
     ],
   };
 
-  const sampleProjects: Project[] = [
-    {
-      id: 101,
-      name: "Portal Web UNICORE",
-      description: "Frontend y backend",
-      startDate: "2026-01-01",
-      endDate: "2026-12-31",
-      status: "active",
-      isArchived: false,
-      areaId: 2,
-      area: { id: 2, name: "Desarrollo", description: null },
-      memberships: [
-        { id: 1, memberId: 10, role: "member" },
-        { id: 2, memberId: 5, role: "representative" },
-      ],
-    },
-    {
-      id: 102,
-      name: "App Móvil de Asistencia",
-      description: "Solo diseño",
-      startDate: "2026-02-01",
-      endDate: "2026-06-30",
-      status: "planned",
-      isArchived: false,
-      areaId: 2,
-      area: { id: 2, name: "Desarrollo", description: null },
-      memberships: [
-        { id: 3, memberId: 99, role: "member" },
-      ],
-    },
-  ];
+  const portalProject: OwnProject = {
+    id: 101,
+    name: "Portal Web UNICORE",
+    areaId: 2,
+    areaName: "Desarrollo",
+    status: "active",
+    isArchived: false,
+    role: "member",
+  };
 
   it("renders member profile and respects FR-25 by hiding internal fields for role miembro", async () => {
     const [{ render }, { ProfileView }] = await Promise.all([
@@ -126,7 +104,7 @@ describe("ProfileView (Mi perfil - FR-15)", () => {
     const view = render(
       <ProfileView
         member={memberUser}
-        projects={sampleProjects}
+        projects={[portalProject]}
         onLogout={() => {}}
       />,
     );
@@ -134,6 +112,8 @@ describe("ProfileView (Mi perfil - FR-15)", () => {
     // Title and basic details
     assert.ok(view.getByText("Mi perfil"));
     assert.ok(view.getByText("Carlos Perez"));
+    assert.ok(view.getByText("CP"));
+    assert.equal(view.queryByRole("img", { name: /Carlos Perez/ }), null);
     assert.ok(view.getByText(/Ciencia de la Computación/));
     assert.ok(view.getByText(/7vo/));
 
@@ -147,12 +127,11 @@ describe("ProfileView (Mi perfil - FR-15)", () => {
     // Áreas y roles
     assert.ok(view.getAllByText("Desarrollo").length >= 1);
 
-    // Projects: should only include projects where the member is assigned
+    // Projects returned for this member
     assert.ok(view.getByText("Portal Web UNICORE"));
-    assert.equal(view.queryByText("App Móvil de Asistencia"), null);
   });
 
-  it("renders internal fields and status pills for directiva_de_area or presidencia", async () => {
+  it("renders Directiva internal fields and participation in both areas", async () => {
     const [{ render }, { ProfileView }] = await Promise.all([
       import("@testing-library/react"),
       import("./dashboard.components"),
@@ -161,7 +140,16 @@ describe("ProfileView (Mi perfil - FR-15)", () => {
     const view = render(
       <ProfileView
         member={directivaUser}
-        projects={sampleProjects}
+        projects={[
+          { ...portalProject, role: "representative" },
+          {
+            ...portalProject,
+            id: 102,
+            name: "Investigación aplicada",
+            areaId: 3,
+            areaName: "Investigación",
+          },
+        ]}
         onLogout={() => {}}
       />,
     );
@@ -179,11 +167,30 @@ describe("ProfileView (Mi perfil - FR-15)", () => {
 
     // Areas
     assert.ok(view.getAllByText("Desarrollo").length >= 1);
-    assert.ok(view.getByText("Investigación"));
+    assert.equal(view.getAllByText("Investigación").length, 2);
 
     // Projects
     assert.ok(view.getByText("Portal Web UNICORE"));
     assert.ok(view.getByText("Representante"));
+    assert.ok(view.getByText("Investigación aplicada"));
+  });
+
+  it("renders saved competencies for Presidencia", async () => {
+    const [{ render }, { ProfileView }] = await Promise.all([
+      import("@testing-library/react"),
+      import("./dashboard.components"),
+    ]);
+
+    const view = render(
+      <ProfileView
+        member={{ ...directivaUser, role: "presidencia" }}
+        projects={[]}
+        onLogout={() => {}}
+      />,
+    );
+
+    assert.ok(view.getByText("Competencias"));
+    assert.ok(view.getByText("TypeScript"));
   });
 
   it("handles empty areas and empty projects gracefully", async () => {

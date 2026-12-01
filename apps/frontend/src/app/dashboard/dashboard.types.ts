@@ -102,6 +102,11 @@ export type Project = {
   hasTasks?: boolean;
 };
 
+export type OwnProject = Pick<Project, "id" | "name" | "areaId" | "status" | "isArchived"> & {
+  areaName: string | null;
+  role: ProjectMembership["role"];
+};
+
 export type PaginatedProjects = {
   data: Project[];
   meta: { total: number; page: number; limit: number; lastPage: number };

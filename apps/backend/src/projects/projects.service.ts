@@ -192,6 +192,57 @@ export class ProjectsService {
     };
   }
 
+  async findMine(member: Member, snapshotAt?: Date) {
+    // Project and membership timestamps use the database session's time zone.
+    const cutoff = snapshotAt
+      ? Raw(
+          (column) =>
+            `${column} <= CAST(CAST(:profileSnapshotAt AS timestamptz) AS timestamp)`,
+          { profileSnapshotAt: snapshotAt.toISOString() },
+        )
+      : undefined;
+    const snapshotFilters = cutoff
+      ? { createdAt: cutoff, updatedAt: cutoff }
+      : {};
+
+    const memberships = await this.projectMembershipsRepository.find({
+      where: {
+        memberId: member.id,
+        ...snapshotFilters,
+        ...(snapshotAt && {
+          project: {
+            id: In(member.disabledAccessSnapshot?.projectIds ?? []),
+            ...snapshotFilters,
+          },
+        }),
+      },
+      relations: { project: { area: true } },
+      select: {
+        id: true,
+        role: true,
+        project: {
+          id: true,
+          name: true,
+          areaId: true,
+          isArchived: true,
+          status: true,
+          area: { id: true, name: true },
+        },
+      },
+      order: { project: { name: 'ASC', id: 'ASC' } },
+    });
+
+    return memberships.map(({ project, role }) => ({
+      id: project.id,
+      name: project.name,
+      areaId: project.areaId,
+      areaName: project.area?.name ?? null,
+      isArchived: project.isArchived,
+      status: project.status,
+      role,
+    }));
+  }
+
   async findOne(id: number, accessActor: RequestAccessActor): Promise<Project> {
     const project = await this.findProjectDetails(id, accessActor);
     this.assertProjectReadAccess(project, accessActor);

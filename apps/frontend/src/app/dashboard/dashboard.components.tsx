@@ -10,7 +10,7 @@ import {
   fullName,
   getMemberAreaIds,
 } from "./dashboard.model";
-import type { Member, Project } from "./dashboard.types";
+import type { Member, OwnProject, Project } from "./dashboard.types";
 import {
   displayCycle,
   displayRole,
@@ -402,17 +402,20 @@ export function RouteStateView({
 
 export function ProfileView({
   member,
-  projects = [],
+  projects,
+  projectsError = false,
   onLogout,
 }: {
   member: Member;
-  projects?: Project[];
+  projects: OwnProject[] | null;
+  projectsError?: boolean;
   onLogout: () => void;
 }) {
   const canViewInternal = canViewInternalMemberProfileFields(member.role);
-  const memberProjects = projects.filter((project) =>
-    project.memberships?.some((item) => item.memberId === member.id),
-  );
+  const initials = [member.firstNames, member.lastNames]
+    .map((name) => Array.from(name.trim())[0] ?? "")
+    .join("")
+    .toLocaleUpperCase("es");
 
   const memberships =
     member.memberships && member.memberships.length > 0
@@ -437,14 +440,12 @@ export function ProfileView({
 
       <div className="grid gap-8 lg:grid-cols-[320px_minmax(0,1fr)] xl:grid-cols-[360px_minmax(0,1fr)]">
         <aside className="self-start rounded-md border border-white/8 bg-[#191822] p-6 text-center lg:p-8">
-          <Image
-            src="/unicore/member-avatar.png"
-            alt={`Foto de ${fullName(member)}`}
-            width={140}
-            height={140}
-            className="mx-auto h-32 w-32 rounded-full border-2 border-white/10 object-cover"
-            priority
-          />
+          <div
+            aria-hidden="true"
+            className="mx-auto grid h-32 w-32 place-items-center rounded-full border-2 border-white/10 bg-[#212330] text-4xl font-bold"
+          >
+            {initials}
+          </div>
           <h1 className="mt-5 text-xl font-bold">{fullName(member)}</h1>
           <p className="mt-1 text-sm text-white/70">
             {member.major}
@@ -562,35 +563,34 @@ export function ProfileView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/8">
-                  {memberProjects.map((project) => {
-                    const projectMembership = project.memberships?.find(
-                      (item) => item.memberId === member.id,
-                    );
-                    return (
-                      <tr key={project.id}>
-                        <td className="px-4 py-3.5 font-medium">{project.name}</td>
-                        <td className="px-4 py-3.5 text-white/70">
-                          {project.area?.name ??
-                            (project.areaId ? `Área ${project.areaId}` : "Sin área")}
-                        </td>
-                        <td className="px-4 py-3.5 text-white/80">
-                          {displayRole(projectMembership?.role)}
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <StatusPill
-                            value={
-                              project.isArchived
-                                ? "archived"
-                                : (project.status ?? "active")
-                            }
-                          />
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {projects?.map((project) => (
+                    <tr key={project.id}>
+                      <td className="px-4 py-3.5 font-medium">{project.name}</td>
+                      <td className="px-4 py-3.5 text-white/70">
+                        {project.areaName ??
+                          (project.areaId ? `Área ${project.areaId}` : "Sin área")}
+                      </td>
+                      <td className="px-4 py-3.5 text-white/80">
+                        {displayRole(project.role)}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <StatusPill value={project.isArchived ? "archived" : project.status} />
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
-              {memberProjects.length === 0 && (
+              {projectsError && (
+                <p role="alert" className="px-4 py-8 text-center text-sm text-rose-200">
+                  No pudimos cargar tus proyectos. Vuelve a abrir Mi perfil para reintentar.
+                </p>
+              )}
+              {projects === null && !projectsError && (
+                <p role="status" className="px-4 py-8 text-center text-sm text-white/70">
+                  Cargando tus proyectos…
+                </p>
+              )}
+              {projects?.length === 0 && (
                 <p className="px-4 py-8 text-center text-sm text-white/40">
                   No participas en ningún proyecto actualmente.
                 </p>

@@ -401,6 +401,74 @@ describe('ProjectsService', () => {
     memberActivityService = module.get(MemberActivityService);
   });
 
+  it('returns only the authenticated member’s participation across areas', async () => {
+    const inManagedArea = createProject({ id: 10, areaId: 1 });
+    const inOtherArea = createProject({
+      id: 20,
+      areaId: 2,
+      area: createArea({ id: 2, name: 'Investigación' }),
+    });
+    projectMembershipsRepository.find?.mockResolvedValue([
+      { project: inManagedArea, role: ProjectRole.REPRESENTATIVE },
+      { project: inOtherArea, role: ProjectRole.MEMBER },
+    ]);
+
+    await expect(
+      service.findMine({ id: 4, role: AreaRole.DIRECTIVA_DE_AREA } as Member),
+    ).resolves.toEqual([
+      {
+        id: 10,
+        name: inManagedArea.name,
+        areaId: 1,
+        areaName: inManagedArea.area.name,
+        status: inManagedArea.status,
+        isArchived: false,
+        role: ProjectRole.REPRESENTATIVE,
+      },
+      {
+        id: 20,
+        name: inOtherArea.name,
+        areaId: 2,
+        areaName: 'Investigación',
+        status: inOtherArea.status,
+        isArchived: false,
+        role: ProjectRole.MEMBER,
+      },
+    ]);
+    expect(projectMembershipsRepository.find).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { memberId: 4 } }),
+    );
+  });
+
+  it('restricts read-only participation to the frozen snapshot', async () => {
+    const snapshotAt = new Date('2026-11-01T00:00:00Z');
+    projectMembershipsRepository.find?.mockResolvedValue([]);
+
+    await service.findMine(
+      { id: 4, disabledAccessSnapshot: { projectIds: [10] } } as Member,
+      snapshotAt,
+    );
+
+    const cutoff = expect.objectContaining({
+      type: 'raw',
+      objectLiteralParameters: { profileSnapshotAt: snapshotAt.toISOString() },
+    }) as unknown as FindOperator<Date>;
+    expect(projectMembershipsRepository.find).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          memberId: 4,
+          createdAt: cutoff,
+          updatedAt: cutoff,
+          project: {
+            id: In([10]),
+            createdAt: cutoff,
+            updatedAt: cutoff,
+          },
+        },
+      }),
+    );
+  });
+
   it('creates a project with default phases when the area exists', async () => {
     const area = createArea();
     const project = createProject({ area });
