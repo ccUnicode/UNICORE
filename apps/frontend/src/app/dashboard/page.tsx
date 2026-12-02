@@ -29,6 +29,7 @@ import type {
   AuthState,
   LoadState,
   Member,
+  OwnProject,
   Project,
   View,
 } from "./dashboard.types";
@@ -83,6 +84,8 @@ function DashboardContent() {
   const [areas, setAreas] = useState<Area[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [ownProjects, setOwnProjects] = useState<OwnProject[] | null>(null);
+  const [ownProjectsError, setOwnProjectsError] = useState(false);
   const [loadState, setLoadState] = useState<LoadState>("idle");
   const [error, setError] = useState("");
   const [memberProfileState, setMemberProfileState] = useState<
@@ -229,6 +232,33 @@ function DashboardContent() {
     route.resourceId,
     route.view,
   ]);
+
+  useEffect(() => {
+    if (view !== "profile" || authState !== "authenticated" || !accessToken) {
+      return;
+    }
+
+    let ignore = false;
+    const token = accessToken;
+
+    async function loadOwnProjects() {
+      await Promise.resolve();
+      if (ignore) return;
+      setOwnProjects(null);
+      setOwnProjectsError(false);
+      try {
+        const result = await getJson<OwnProject[]>("/projects/mine", token);
+        if (!ignore) setOwnProjects(result);
+      } catch {
+        if (!ignore) setOwnProjectsError(true);
+      }
+    }
+
+    void loadOwnProjects();
+    return () => {
+      ignore = true;
+    };
+  }, [accessToken, authState, view]);
 
   useEffect(() => {
     if (loadState !== "ready" || view !== "areas" || !currentMemberRole) {
@@ -631,7 +661,12 @@ function DashboardContent() {
               <AuditManagementView accessToken={accessToken} />
             )}
             {view === "profile" && routeAuthorized && (
-              <ProfileView member={currentMember} onLogout={handleLogout} />
+              <ProfileView
+                member={currentMember}
+                projects={ownProjects}
+                projectsError={ownProjectsError}
+                onLogout={handleLogout}
+              />
             )}
           </div>
         </section>

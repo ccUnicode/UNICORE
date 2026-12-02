@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/unbound-method */
 import { AreaRole } from '../common/enums/area-role.enum';
+import { MemberActivityStatus } from '../members/enums/member-activity-status.enum';
+import { MemberAvailabilityStatus } from '../members/enums/member-availability-status.enum';
 import { Member } from '../members/member.entity';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
@@ -56,11 +58,18 @@ describe('AuthController', () => {
       role: AreaRole.DIRECTIVA_DE_AREA,
       studentCode: '20260001',
       skills: [{ id: 1, name: 'typescript' }],
+      activityStatus: MemberActivityStatus.ACTIVE,
+      availabilityStatus: MemberAvailabilityStatus.AVAILABLE,
     } as Member;
     const response = controller.me(member, { role: AreaRole.MIEMBRO });
 
     expect(response.id).toBe(1);
     expect(response).not.toHaveProperty('studentCode');
     expect(response).not.toHaveProperty('skills');
+    expect(response).not.toHaveProperty('activityStatus');
+    expect(response).not.toHaveProperty('availabilityStatus');
+    expect(
+      controller.me(member, { role: AreaRole.PRESIDENCIA }).skills,
+    ).toEqual([{ id: 1, name: 'typescript' }]);
   });
 });

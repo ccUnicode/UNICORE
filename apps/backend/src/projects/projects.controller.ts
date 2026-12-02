@@ -15,6 +15,8 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { AreaRole } from '../common/enums/area-role.enum';
 import { RolesGuard } from '../common/guards/roles.guard';
 import type { RequestAccessActor } from '../common/interfaces/request-access-actor.interface';
+import { CurrentMember } from '../auth/current-member.decorator';
+import { Member } from '../members/member.entity';
 import { AddProjectMemberDto } from './dto/add-project-member.dto';
 import { CreateProjectPhaseDto } from './dto/create-project-phase.dto';
 import { CreateProjectDto } from './dto/create-project.dto';
@@ -46,6 +48,15 @@ export class ProjectsController {
     @Query() filterDto: GetProjectsFilterDto,
   ) {
     return this.projectsService.findAll(filterDto, accessActor);
+  }
+
+  @Get('mine')
+  @Roles(AreaRole.PRESIDENCIA, AreaRole.DIRECTIVA_DE_AREA, AreaRole.MIEMBRO)
+  findMine(
+    @CurrentMember() member: Member,
+    @CurrentAccessActor() accessActor: RequestAccessActor,
+  ) {
+    return this.projectsService.findMine(member, accessActor.snapshotAt);
   }
 
   @Get(':id')
