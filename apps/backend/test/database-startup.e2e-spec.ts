@@ -2,13 +2,17 @@ import { join } from 'node:path';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
+import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { AppModule } from '../src/app.module';
+import { AuthService } from '../src/auth/auth.service';
+import { AreaRole } from '../src/common/enums/area-role.enum';
 import { deploymentOptions } from '../src/database/deployment-options';
 import {
   databaseOptions,
   databaseMigrations,
 } from '../src/database/database-options';
+import { ProjectStatus } from '../src/projects/enums/project-status.enum';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl)
@@ -151,7 +155,148 @@ describe('production database startup (PostgreSQL)', () => {
     }
   });
 
-  it('bootstraps Presidencia and persists member area assignments on an empty migrated database', async () => {
+  it('limits transactions and discards connections after a client read timeout', async () => {
+    const config = new ConfigService({
+      NODE_ENV: 'production',
+      DATABASE_URL: await createDatabase(),
+      DATABASE_SSL: 'false',
+      DATABASE_MIGRATIONS_RUN: 'false',
+      DATABASE_POOL_MAX: '1',
+    });
+    const options = databaseOptions(config);
+    const poolOptions = options.extra as Record<string, unknown>;
+    const ds = new DataSource({
+      ...options,
+      extra: { ...poolOptions, query_timeout: 750 },
+    });
+    connections.push(ds);
+    await ds.initialize();
+
+    const defaultTimeout = await ds.query<unknown>('SHOW statement_timeout');
+    await ds.transaction(async (manager) => {
+      expect(await manager.query('SHOW statement_timeout')).toEqual([
+        { statement_timeout: '25s' },
+      ]);
+    });
+    expect(await ds.query('SHOW statement_timeout')).toEqual(defaultTimeout);
+
+    const [{ pid: oldPid }] = await ds.query<{ pid: number }[]>(
+      'SELECT pg_backend_pid() AS pid',
+    );
+    await expect(
+      ds.transaction(async (manager) => {
+        await manager.query('SELECT pg_sleep(1)');
+      }),
+    ).rejects.toThrow('Query read timeout');
+
+    const [{ pid: newPid }] = await ds.query<{ pid: number }[]>(
+      'SELECT pg_backend_pid() AS pid',
+    );
+    expect(newPid).not.toBe(oldPid);
+  });
+
+  it('edits, reorders and restores a project with one pool connection', async () => {
+    const env = { ...process.env };
+    const bootstrapSecret = 'project-pool-test-secret-at-least-32-characters';
+    process.env.NODE_ENV = 'production';
+    process.env.DATABASE_URL = await createDatabase();
+    process.env.DATABASE_SSL = 'false';
+    process.env.DATABASE_MIGRATIONS_RUN = 'true';
+    process.env.DATABASE_POOL_MAX = '1';
+    process.env.AUTH_JWT_SECRET =
+      'project-pool-test-jwt-at-least-32-characters';
+    process.env.AUTH_BOOTSTRAP_SECRET = bootstrapSecret;
+    const app = await NestFactory.create(AppModule, {
+      logger: false,
+      abortOnError: false,
+    });
+    app.useGlobalPipes(
+      new ValidationPipe({ whitelist: true, transform: true }),
+    );
+    try {
+      await app.init();
+      const { accessToken } = await app.get(AuthService).bootstrap({
+        bootstrapSecret,
+        password: 'ProjectPoolTest123!',
+        member: {
+          institution: 'UNI',
+          studentCode: '20260000',
+          firstNames: 'Admin',
+          lastNames: 'Presidencia',
+          major: 'Ingenieria de Sistemas',
+          birthDate: '2000-01-01',
+          role: AreaRole.PRESIDENCIA,
+          skills: ['gestion'],
+        },
+      });
+      const http = request(
+        app.getHttpServer() as Parameters<typeof request>[0],
+      );
+      const authorization = 'Bearer ' + accessToken;
+      const area = await http
+        .post('/areas')
+        .set('Authorization', authorization)
+        .send({ name: 'Tecnologia' })
+        .expect(201);
+      const { id: areaId } = area.body as { id: number };
+      const created = await http
+        .post('/projects')
+        .set('Authorization', authorization)
+        .send({ name: 'Portal', areaId })
+        .expect(201);
+      const { id, phases } = created.body as {
+        id: number;
+        phases: { id: number }[];
+      };
+      const path = '/projects/' + id;
+
+      const updated = await http
+        .patch(path)
+        .set('Authorization', authorization)
+        .send({ areaId, status: ProjectStatus.ACTIVE })
+        .timeout(15_000)
+        .expect(200);
+      expect(updated.body).toMatchObject({
+        areaId,
+        status: ProjectStatus.ACTIVE,
+      });
+
+      const phaseIds = phases.map((phase) => phase.id).reverse();
+      const reordered = await http
+        .patch(path + '/phases/reorder')
+        .set('Authorization', authorization)
+        .send({ phaseIds })
+        .timeout(15_000)
+        .expect(200);
+      expect(reordered.body).toMatchObject(
+        phaseIds.map((phaseId) => ({ id: phaseId })),
+      );
+
+      await http
+        .patch(path + '/archive')
+        .set('Authorization', authorization)
+        .expect(200);
+      const restored = await http
+        .patch(path + '/restore')
+        .set('Authorization', authorization)
+        .timeout(15_000)
+        .expect(200);
+      expect(restored.body).toMatchObject({
+        areaId,
+        status: ProjectStatus.ACTIVE,
+        isArchived: false,
+      });
+      await http
+        .get('/auth/me')
+        .set('Authorization', authorization)
+        .expect(200);
+    } finally {
+      await app.close();
+      process.env = env;
+    }
+  });
+
+  it('bootstraps Presidencia and manages member access on an empty migrated database', async () => {
     process.env.NODE_ENV = 'production';
     process.env.DATABASE_URL = await createDatabase();
     process.env.DATABASE_SSL = 'false';
@@ -284,6 +429,88 @@ describe('production database startup (PostgreSQL)', () => {
         body: JSON.stringify(payload),
       });
       expect(repeated.status).toBe(409);
+
+      const passwordUrl = baseUrl + '/auth/members/' + member.id + '/password';
+      const initialPassword = 'MemberFirstPassword123!';
+      const nextPassword = 'MemberResetPassword456!';
+      const changePassword = (
+        password: string,
+        requestHeaders: Record<string, string> = headers,
+      ) =>
+        fetch(passwordUrl, {
+          method: 'PUT',
+          headers: requestHeaders,
+          body: JSON.stringify({ password }),
+        });
+      const loginMember = (password: string) =>
+        fetch(baseUrl + '/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ studentCode: '20260001', password }),
+        });
+
+      expect(
+        (
+          await changePassword(initialPassword, {
+            'Content-Type': 'application/json',
+          })
+        ).status,
+      ).toBe(401);
+      const assigned = await changePassword(initialPassword);
+      expect(assigned.status).toBe(200);
+      expect(await assigned.text()).toBe('');
+
+      const memberLogin = await loginMember(initialPassword);
+      expect(memberLogin.status).toBe(201);
+      const { accessToken } = (await memberLogin.json()) as {
+        accessToken: string;
+      };
+      const memberHeaders = {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + accessToken,
+      };
+      const memberProfile = () =>
+        fetch(baseUrl + '/auth/me', { headers: memberHeaders });
+      expect((await memberProfile()).status).toBe(200);
+      expect((await changePassword(nextPassword, memberHeaders)).status).toBe(
+        403,
+      );
+
+      await ds.query(
+        "ALTER TABLE audit_events ADD CONSTRAINT test_reject_password_audit CHECK (action <> 'set_password') NOT VALID",
+      );
+      try {
+        expect((await changePassword(nextPassword)).status).toBe(500);
+        expect((await memberProfile()).status).toBe(200);
+      } finally {
+        await ds.query(
+          'ALTER TABLE audit_events DROP CONSTRAINT test_reject_password_audit',
+        );
+      }
+
+      const reset = await changePassword(nextPassword);
+      expect(reset.status).toBe(200);
+      expect(await reset.text()).toBe('');
+      expect((await memberProfile()).status).toBe(401);
+      expect((await loginMember(initialPassword)).status).toBe(401);
+      expect((await loginMember(nextPassword)).status).toBe(201);
+
+      const audit = await fetch(baseUrl + '/audit?action=set_password', {
+        headers,
+      });
+      expect(audit.status).toBe(200);
+      const { data } = (await audit.json()) as { data: unknown[] };
+      expect(data).toHaveLength(2);
+      for (const event of data) {
+        expect(event).toMatchObject({
+          actorId: session.member.id,
+          actorRole: 'presidencia',
+          action: 'set_password',
+          entityType: 'Member',
+          entityId: String(member.id),
+          metadata: null,
+        });
+      }
     } finally {
       await app.close();
     }

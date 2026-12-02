@@ -1124,7 +1124,10 @@ describe('ProjectsService', () => {
       async (work: (manager: unknown) => Promise<unknown>) => {
         active = true;
         try {
-          return await work({ getRepository: () => transactionalRepository });
+          return await work({
+            getRepository: (entity: typeof Project | typeof Task) =>
+              entity === Task ? tasksRepository : transactionalRepository,
+          });
         } finally {
           active = false;
         }
@@ -1223,6 +1226,7 @@ describe('ProjectsService', () => {
         'Cannot move project to area 2: member 1 does not belong to that area. Remove conflicting team members before changing the area.',
       ),
     );
+    expect(mockAreaService.findOne).toHaveBeenCalledWith(2, transactionManager);
     expect(projectsRepository.findOne).toHaveBeenCalledWith({
       where: { id: 1 },
       lock: { mode: 'pessimistic_write' },

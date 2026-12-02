@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { AuditModule } from '../audit/audit.module';
 import { Member } from '../members/member.entity';
 import { MembersModule } from '../members/members.module';
 import { AuthController } from './auth.controller';
@@ -11,7 +12,7 @@ import { LoginRateLimitService } from './login-rate-limit.service';
 import { PasswordService } from './password.service';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Member]), MembersModule],
+  imports: [TypeOrmModule.forFeature([Member]), MembersModule, AuditModule],
   controllers: [AuthController],
   providers: [
     AuthService,

@@ -9,7 +9,7 @@ void ConfigModule.forRoot({ envFilePath: join(__dirname, '../../.env') });
 
 // The CLI never synchronizes the schema or runs migrations implicitly.
 export default new DataSource({
-  ...databaseOptions(new ConfigService()),
+  ...databaseOptions(new ConfigService(), { limitQueryDuration: false }),
   entities: [join(__dirname, '../**/*.entity.{ts,js}')],
   synchronize: false,
   migrationsRun: false,

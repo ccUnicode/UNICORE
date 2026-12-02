@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
+  EntityManager,
   FindOptionsWhere,
   In,
   LessThanOrEqual,
@@ -254,8 +255,10 @@ export class ProjectsService {
   private async findProjectDetails(
     id: number,
     accessActor?: RequestAccessActor,
-    repository: Repository<Project> = this.projectsRepository,
+    entityManager?: EntityManager,
   ): Promise<Project> {
+    const repository =
+      entityManager?.getRepository(Project) ?? this.projectsRepository;
     const project = await repository.findOne({
       where: { id },
       relations: [
@@ -279,7 +282,9 @@ export class ProjectsService {
 
     this.sortMembershipsByActivity(project);
 
-    const tasks = await this.tasksRepository.find({
+    const tasksRepository =
+      entityManager?.getRepository(Task) ?? this.tasksRepository;
+    const tasks = await tasksRepository.find({
       where: this.buildTaskProgressWhere(
         { projectId: id },
         accessActor?.snapshotAt,
@@ -330,7 +335,10 @@ export class ProjectsService {
 
       const area =
         updateProjectDto.areaId !== undefined
-          ? await this.areaService.findOne(updateProjectDto.areaId)
+          ? await this.areaService.findOne(
+              updateProjectDto.areaId,
+              entityManager,
+            )
           : project.area;
 
       if (
@@ -483,7 +491,7 @@ export class ProjectsService {
             entityManager,
           );
         }
-        return this.findProjectDetails(id, accessActor, projectsRepository);
+        return this.findProjectDetails(id, accessActor, entityManager);
       },
     );
   }
@@ -638,7 +646,7 @@ export class ProjectsService {
           projectId,
           projectPhasesRepository,
         );
-        const tasks = await this.tasksRepository.find({
+        const tasks = await entityManager.getRepository(Task).find({
           where: this.buildTaskProgressWhere(
             { projectId },
             accessActor?.snapshotAt,
