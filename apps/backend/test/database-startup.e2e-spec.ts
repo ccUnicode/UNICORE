@@ -296,7 +296,7 @@ describe('production database startup (PostgreSQL)', () => {
     }
   });
 
-  it('bootstraps Presidencia and persists member area assignments on an empty migrated database', async () => {
+  it('bootstraps Presidencia and manages member access on an empty migrated database', async () => {
     process.env.NODE_ENV = 'production';
     process.env.DATABASE_URL = await createDatabase();
     process.env.DATABASE_SSL = 'false';
@@ -429,6 +429,88 @@ describe('production database startup (PostgreSQL)', () => {
         body: JSON.stringify(payload),
       });
       expect(repeated.status).toBe(409);
+
+      const passwordUrl = baseUrl + '/auth/members/' + member.id + '/password';
+      const initialPassword = 'MemberFirstPassword123!';
+      const nextPassword = 'MemberResetPassword456!';
+      const changePassword = (
+        password: string,
+        requestHeaders: Record<string, string> = headers,
+      ) =>
+        fetch(passwordUrl, {
+          method: 'PUT',
+          headers: requestHeaders,
+          body: JSON.stringify({ password }),
+        });
+      const loginMember = (password: string) =>
+        fetch(baseUrl + '/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ studentCode: '20260001', password }),
+        });
+
+      expect(
+        (
+          await changePassword(initialPassword, {
+            'Content-Type': 'application/json',
+          })
+        ).status,
+      ).toBe(401);
+      const assigned = await changePassword(initialPassword);
+      expect(assigned.status).toBe(200);
+      expect(await assigned.text()).toBe('');
+
+      const memberLogin = await loginMember(initialPassword);
+      expect(memberLogin.status).toBe(201);
+      const { accessToken } = (await memberLogin.json()) as {
+        accessToken: string;
+      };
+      const memberHeaders = {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + accessToken,
+      };
+      const memberProfile = () =>
+        fetch(baseUrl + '/auth/me', { headers: memberHeaders });
+      expect((await memberProfile()).status).toBe(200);
+      expect((await changePassword(nextPassword, memberHeaders)).status).toBe(
+        403,
+      );
+
+      await ds.query(
+        "ALTER TABLE audit_events ADD CONSTRAINT test_reject_password_audit CHECK (action <> 'set_password') NOT VALID",
+      );
+      try {
+        expect((await changePassword(nextPassword)).status).toBe(500);
+        expect((await memberProfile()).status).toBe(200);
+      } finally {
+        await ds.query(
+          'ALTER TABLE audit_events DROP CONSTRAINT test_reject_password_audit',
+        );
+      }
+
+      const reset = await changePassword(nextPassword);
+      expect(reset.status).toBe(200);
+      expect(await reset.text()).toBe('');
+      expect((await memberProfile()).status).toBe(401);
+      expect((await loginMember(initialPassword)).status).toBe(401);
+      expect((await loginMember(nextPassword)).status).toBe(201);
+
+      const audit = await fetch(baseUrl + '/audit?action=set_password', {
+        headers,
+      });
+      expect(audit.status).toBe(200);
+      const { data } = (await audit.json()) as { data: unknown[] };
+      expect(data).toHaveLength(2);
+      for (const event of data) {
+        expect(event).toMatchObject({
+          actorId: session.member.id,
+          actorRole: 'presidencia',
+          action: 'set_password',
+          entityType: 'Member',
+          entityId: String(member.id),
+          metadata: null,
+        });
+      }
     } finally {
       await app.close();
     }

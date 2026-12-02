@@ -10,7 +10,9 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, timingSafeEqual } from 'crypto';
 import { Repository } from 'typeorm';
+import { AuditService } from '../audit/audit.service';
 import { AreaRole } from '../common/enums/area-role.enum';
+import { RequestAccessActor } from '../common/interfaces/request-access-actor.interface';
 import { MemberAvailabilityStatus } from '../members/enums/member-availability-status.enum';
 import { Member } from '../members/member.entity';
 import { MembersService } from '../members/members.service';
@@ -48,6 +50,7 @@ export class AuthService {
     private readonly passwordService: PasswordService,
     private readonly tokenService: AuthTokenService,
     config: ConfigService,
+    private readonly auditService: AuditService,
   ) {
     this.bootstrapSecret = config.get<string>('AUTH_BOOTSTRAP_SECRET') ?? '';
 
@@ -157,21 +160,35 @@ export class AuthService {
     return this.createAuthResponse(member);
   }
 
-  async setPassword(
+  async setMemberPassword(
     memberId: number,
     password: string,
-    membersRepository?: Repository<Member>,
-  ): Promise<number> {
-    if (!membersRepository) {
-      return this.membersRepository.manager.transaction(async (entityManager) =>
-        this.setPassword(
-          memberId,
-          password,
-          entityManager.getRepository(Member),
-        ),
-      );
+    accessActor: RequestAccessActor,
+  ): Promise<void> {
+    if (accessActor.role !== AreaRole.PRESIDENCIA) {
+      throw new ForbiddenException('Only Presidencia can set member passwords');
     }
 
+    await this.membersRepository.manager.transaction(async (entityManager) => {
+      await this.setPassword(
+        memberId,
+        password,
+        entityManager.getRepository(Member),
+      );
+      await this.auditService.record(
+        accessActor,
+        { action: 'set_password', entityType: 'Member', entityId: memberId },
+        entityManager,
+        { required: true },
+      );
+    });
+  }
+
+  private async setPassword(
+    memberId: number,
+    password: string,
+    membersRepository: Repository<Member>,
+  ): Promise<number> {
     const member = await membersRepository.findOne({
       where: { id: memberId },
       lock: { mode: 'pessimistic_write' },

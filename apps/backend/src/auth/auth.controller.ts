@@ -70,7 +70,12 @@ export class AuthController {
   async setMemberPassword(
     @Param('memberId', ParseIntPipe) memberId: number,
     @Body() setPasswordDto: SetPasswordDto,
+    @CurrentAccessActor() accessActor: RequestAccessActor,
   ): Promise<void> {
-    await this.authService.setPassword(memberId, setPasswordDto.password);
+    await this.authService.setMemberPassword(
+      memberId,
+      setPasswordDto.password,
+      accessActor,
+    );
   }
 }
