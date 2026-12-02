@@ -34,7 +34,6 @@ import { DisabledAccessSnapshot, Member } from './member.entity';
 import {
   normalizeUniStudentCode,
   UNI_STUDENT_CODE_ERROR,
-  UNI_STUDENT_CODE_PATTERN,
 } from './uni-student-code';
 import { toMemberResponse } from './utils/member-response.util';
 import { AuditService } from '../audit/audit.service';
@@ -565,15 +564,15 @@ export class MembersService {
     institution: string,
     studentCode?: string | null,
   ): string | null {
-    const normalizedCode = normalizeUniStudentCode(studentCode ?? '');
     if (institution === 'UNI') {
-      if (!UNI_STUDENT_CODE_PATTERN.test(normalizedCode)) {
+      const normalizedCode = normalizeUniStudentCode(studentCode ?? '');
+      if (!normalizedCode) {
         throw new BadRequestException(UNI_STUDENT_CODE_ERROR);
       }
       return normalizedCode;
     }
 
-    if (normalizedCode) {
+    if (studentCode?.trim()) {
       throw new BadRequestException(
         'El código UNI solo se registra para miembros de la UNI.',
       );

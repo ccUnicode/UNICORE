@@ -220,7 +220,7 @@ describe('production database startup (PostgreSQL)', () => {
         password: 'ProjectPoolTest123!',
         member: {
           institution: 'UNI',
-          studentCode: '20260000',
+          studentCode: '20260000A',
           firstNames: 'Admin',
           lastNames: 'Presidencia',
           major: 'Ingenieria de Sistemas',
@@ -399,6 +399,34 @@ describe('production database startup (PostgreSQL)', () => {
         }),
       });
       expect(duplicate.status).toBe(409);
+
+      for (const studentCode of ['20260004ı', '20260004ſ']) {
+        const invalidLogin = await fetch(baseUrl + '/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ studentCode, password: payload.password }),
+        });
+        expect(invalidLogin.status).toBe(400);
+
+        const invalidCreate = await fetch(baseUrl + '/members', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            ...payload.member,
+            studentCode,
+            role: 'miembro',
+            areaId: area.id,
+          }),
+        });
+        expect(invalidCreate.status).toBe(400);
+
+        const invalidUpdate = await fetch(baseUrl + '/members/' + member.id, {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({ studentCode }),
+        });
+        expect(invalidUpdate.status).toBe(400);
+      }
 
       const invalidEdit = await fetch(baseUrl + '/members/' + member.id, {
         method: 'PATCH',

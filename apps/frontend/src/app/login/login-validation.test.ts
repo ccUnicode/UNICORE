@@ -41,6 +41,15 @@ describe("validateLoginCredentials", () => {
       "El código UNI debe tener ocho números y una letra al final.",
     );
   });
+
+  for (const code of ["20260004ı", "20260004ſ"]) {
+    it(`rejects a non-ASCII letter in ${code}`, () => {
+      assert.equal(
+        validateLoginCredentials(code, "valid-password"),
+        "El código UNI debe tener ocho números y una letra al final.",
+      );
+    });
+  }
 });
 
 describe("getLoginErrorMessage", () => {
