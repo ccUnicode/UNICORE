@@ -177,6 +177,7 @@ describe('TasksService', () => {
       save: jest.fn((assignees: TaskAssignee[]) => Promise.resolve(assignees)),
       delete: jest.fn(),
       find: jest.fn().mockResolvedValue([]),
+      findOne: jest.fn().mockResolvedValue(createTaskAssignee()),
     };
     taskCommentsRepository = {
       create: jest.fn((comment: Partial<TaskComment>) => ({
@@ -721,6 +722,29 @@ describe('TasksService', () => {
       newStatus: TaskStatus.IN_PROGRESS,
       actorId: 1,
     });
+  });
+
+  it('rejects a regular member from updating the status of a task assigned to someone else', async () => {
+    const task = createTask({ status: TaskStatus.TODO });
+    const membership = createMembership({
+      role: ProjectRole.MEMBER,
+      memberId: 1,
+    });
+
+    tasksRepository.findOne.mockResolvedValue(task);
+    projectsRepository.findOne.mockResolvedValue(task.project);
+    projectMembershipsRepository.findOne.mockResolvedValue(membership);
+    taskAssigneesRepository.findOne.mockResolvedValue(null);
+
+    await expect(
+      service.updateStatus(1, { status: TaskStatus.IN_PROGRESS }, memberActor),
+    ).rejects.toThrow(
+      new ForbiddenException(
+        'Members can only update the status of tasks assigned to them',
+      ),
+    );
+    expect(tasksRepository.save).not.toHaveBeenCalled();
+    expect(taskStatusHistoryRepository.save).not.toHaveBeenCalled();
   });
 
   it('rejects status transitions that skip workflow states', async () => {
