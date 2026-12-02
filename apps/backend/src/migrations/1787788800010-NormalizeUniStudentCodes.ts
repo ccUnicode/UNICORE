@@ -4,8 +4,9 @@ export class NormalizeUniStudentCodes1787788800010 implements MigrationInterface
   name = 'NormalizeUniStudentCodes1787788800010';
 
   async up(queryRunner: QueryRunner): Promise<void> {
-    const normalizedCode =
-      "upper(regexp_replace(student_code, '^[[:space:]]+|[[:space:]]+$', '', 'g'))";
+    const trimmedCode =
+      "regexp_replace(student_code, '^[[:space:]]+|[[:space:]]+$', '', 'g')";
+    const normalizedCode = `upper(${trimmedCode} COLLATE "C")`;
 
     await queryRunner.query('LOCK TABLE members IN SHARE ROW EXCLUSIVE MODE');
     await queryRunner.query(`
@@ -14,7 +15,7 @@ export class NormalizeUniStudentCodes1787788800010 implements MigrationInterface
         IF EXISTS (
           SELECT 1 FROM members
           WHERE institution = 'UNI'
-            AND (student_code IS NULL OR ${normalizedCode} COLLATE "C" !~ '^[0-9]{8}[A-Z]$')
+            AND (student_code IS NULL OR ${trimmedCode} COLLATE "C" !~ '^[0-9]{8}[A-Za-z]$')
         ) THEN
           RAISE EXCEPTION 'Corrige los códigos UNI inválidos o faltantes antes de continuar';
         END IF;

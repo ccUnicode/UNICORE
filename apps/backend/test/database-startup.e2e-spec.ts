@@ -591,6 +591,38 @@ describe('production database startup (PostgreSQL)', () => {
     expect(await upgraded.runMigrations()).toEqual([]);
   });
 
+  it('rejects a non-ASCII student code before uppercasing or updating members', async () => {
+    const ds = await connect(await createDatabase());
+    await ds.undoLastMigration();
+    const [{ hasIcu }] = await ds.query<{ hasIcu: boolean }[]>(
+      `SELECT EXISTS (
+        SELECT 1 FROM pg_collation WHERE collname = 'und-x-icu'
+      ) AS "hasIcu"`,
+    );
+    if (hasIcu) {
+      await ds.query(
+        'ALTER TABLE members ALTER COLUMN student_code TYPE varchar(20) COLLATE "und-x-icu"',
+      );
+    }
+
+    const invalidCode = '20260004ſ';
+    await ds.query(
+      `INSERT INTO members (student_code, first_names, last_names, major, birth_date)
+       VALUES ($1, 'Test', 'One', 'Systems', '2000-01-01'),
+              ('20260004b', 'Test', 'Two', 'Systems', '2000-01-01')`,
+      [invalidCode],
+    );
+    await expect(ds.runMigrations()).rejects.toThrow(
+      'Corrige los códigos UNI inválidos o faltantes',
+    );
+    await expect(
+      ds.query('SELECT student_code FROM members ORDER BY id'),
+    ).resolves.toEqual([
+      { student_code: invalidCode },
+      { student_code: '20260004b' },
+    ]);
+  });
+
   it('preserves existing accounts if the student code migration detects a collision', async () => {
     const ds = await connect(await createDatabase());
     await ds.undoLastMigration();
