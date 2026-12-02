@@ -488,4 +488,116 @@ describe("TaskManagement collaboration flow", () => {
       cleanup();
     }
   });
+
+  it("disables status transition buttons for regular member when task is assigned to someone else", async () => {
+    const [{ cleanup, fireEvent, render }, { default: TaskManagement }] =
+      await Promise.all([
+        import("@testing-library/react"),
+        import("./task-management"),
+      ]);
+
+    const regularMember = {
+      id: 2,
+      firstNames: "Luis",
+      lastNames: "García",
+      major: "Ingeniería de Software",
+      role: "miembro",
+    };
+    const otherMember = {
+      id: 99,
+      firstNames: "Otro",
+      lastNames: "Miembro",
+      major: "Sistemas",
+      role: "miembro",
+    };
+    const project = {
+      id: 1,
+      name: "Portal de miembros",
+      description: null,
+      startDate: null,
+      endDate: null,
+      status: "active" as const,
+      isArchived: false,
+      phases: [],
+      memberships: [
+        {
+          id: 2,
+          memberId: regularMember.id,
+          role: "member" as const,
+          member: regularMember,
+        },
+        {
+          id: 99,
+          memberId: otherMember.id,
+          role: "member" as const,
+          member: otherMember,
+        },
+      ],
+    };
+    const taskAssignedToOther = {
+      id: 20,
+      title: "Tarea de otra persona",
+      description: "No asignada a Luis",
+      status: "in_review" as const,
+      priority: "medium" as const,
+      dueDate: null,
+      projectId: project.id,
+      phaseId: null,
+      assignees: [
+        { id: 1, taskId: 20, memberId: otherMember.id, member: otherMember },
+      ],
+      createdAt: "2026-08-03T10:00:00.000Z",
+    };
+
+    globalThis.fetch = async (input) => {
+      const requestUrl = new URL(
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url,
+      );
+      if (requestUrl.pathname === "/projects/1") {
+        return jsonResponse(project);
+      }
+      if (requestUrl.pathname === "/tasks") {
+        return jsonResponse({
+          data: [taskAssignedToOther],
+          meta: { total: 1, page: 1, limit: 10, lastPage: 1 },
+        });
+      }
+      if (requestUrl.pathname === "/tasks/20") {
+        return jsonResponse(taskAssignedToOther);
+      }
+      return jsonResponse({ message: "Unexpected request" }, 500);
+    };
+
+    const view = render(
+      <TaskManagement
+        projects={[project]}
+        accessToken="mock-token"
+        apiUrl="http://api.test"
+        currentMember={regularMember}
+      />,
+    );
+
+    try {
+      fireEvent.click(
+        await view.findByRole("button", { name: "Tarea de otra persona" }),
+      );
+      await view.findByText("No asignada a Luis");
+
+      const completadaBtn = view.getByRole("button", {
+        name: "Completada",
+      }) as HTMLButtonElement;
+      assert.equal(completadaBtn.disabled, true);
+
+      const enProgresoBtn = view.getByRole("button", {
+        name: "En progreso",
+      }) as HTMLButtonElement;
+      assert.equal(enProgresoBtn.disabled, true);
+    } finally {
+      cleanup();
+    }
+  });
 });
