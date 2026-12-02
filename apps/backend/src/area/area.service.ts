@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { ILike, Not, Repository } from 'typeorm';
+import { EntityManager, ILike, Not, Repository } from 'typeorm';
 import { AreaRole } from '../common/enums/area-role.enum';
 import { RequestAccessActor } from '../common/interfaces/request-access-actor.interface';
 import { parseAreaId } from '../common/utils/parse-area-id.util';
@@ -59,8 +59,10 @@ export class AreaService {
     });
   }
 
-  async findOne(id: number): Promise<Area> {
-    const area = await this.areaRepository.findOne({
+  async findOne(id: number, entityManager?: EntityManager): Promise<Area> {
+    const repository =
+      entityManager?.getRepository(Area) ?? this.areaRepository;
+    const area = await repository.findOne({
       where: { id, isArchived: false },
     });
     if (!area) {
