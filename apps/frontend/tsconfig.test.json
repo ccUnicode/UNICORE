@@ -42,6 +42,7 @@
     "src/app/dashboard/dashboard-navigation.test.ts",
     "src/app/dashboard/profile-view.test.tsx",
     "src/lib/auth-client.ts",
+    "src/lib/auth-client.test.ts",
     "src/app/project-progress.tsx",
     "src/app/project-management.tsx",
     "src/app/project-progress.test.tsx",

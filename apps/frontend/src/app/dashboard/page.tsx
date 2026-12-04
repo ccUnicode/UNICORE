@@ -115,7 +115,12 @@ function DashboardContent() {
 
       try {
         const member = await getJson<Member>("/auth/me", storedToken);
-        if (ignore) return;
+        if (
+          ignore ||
+          window.sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY) !== storedToken
+        ) {
+          return;
+        }
         setAccessToken(storedToken);
         setCurrentMember(member);
         window.sessionStorage.setItem(
@@ -124,7 +129,12 @@ function DashboardContent() {
         );
         setAuthState("authenticated");
       } catch (currentError) {
-        if (ignore) return;
+        if (
+          ignore ||
+          window.sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY) !== storedToken
+        ) {
+          return;
+        }
         if (
           currentError instanceof ApiError &&
           currentError.status === 0 &&
@@ -163,48 +173,62 @@ function DashboardContent() {
     async function loadData() {
       setLoadState("loading");
       setError("");
-      try {
-        const isMember = authenticatedRole === "miembro";
-        const [loadedAreas, loadedMembers, loadedProjects] = await Promise.all([
-          isMember
-            ? Promise.resolve([])
-            : getJson<Area[]>(getAreasPath(authenticatedRole), token),
-          isMember ? Promise.resolve([]) : getJson<Member[]>("/members", token),
-          getAllProjects(token),
-        ]);
-
-        if (ignore) return;
-
-        setAreas(loadedAreas);
-        setMembers(loadedMembers);
-        setProjects(loadedProjects);
-        setLoadState("ready");
-      } catch (currentError) {
-        if (ignore) return;
-
-        if (currentError instanceof ApiError && currentError.status === 401) {
-          window.sessionStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
-          setAccessToken(null);
-          setCurrentMember(null);
-          setAreas([]);
-          setMembers([]);
-          setProjects([]);
-          setLoadState("idle");
-          setAuthState("anonymous");
-          return;
-        }
-
-        if (
-          currentError instanceof ApiError &&
-          currentError.status === 0 &&
-          (currentError.code === "TIMEOUT" || currentError.code === "NETWORK")
-        ) {
-          setConnectionError(currentError.message);
-        } else {
-          setError("No pudimos cargar toda la información. Inténtalo nuevamente.");
-        }
-        setLoadState("error");
+      const isMember = authenticatedRole === "miembro";
+      const results = await Promise.allSettled([
+        isMember
+          ? Promise.resolve([])
+          : getJson<Area[]>(getAreasPath(authenticatedRole), token),
+        isMember ? Promise.resolve([]) : getJson<Member[]>("/members", token),
+        getAllProjects(token),
+      ]);
+      if (
+        ignore ||
+        window.sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY) !== token
+      ) {
+        return;
       }
+
+      const [loadedAreas, loadedMembers, loadedProjects] = results;
+      if (
+        loadedAreas.status === "fulfilled" &&
+        loadedMembers.status === "fulfilled" &&
+        loadedProjects.status === "fulfilled"
+      ) {
+        setAreas(loadedAreas.value);
+        setMembers(loadedMembers.value);
+        setProjects(loadedProjects.value);
+        setLoadState("ready");
+        return;
+      }
+
+      const failures = results.flatMap((result) =>
+        result.status === "rejected" ? [result.reason as unknown] : [],
+      );
+      if (
+        failures.some((failure) => failure instanceof ApiError && failure.status === 401)
+      ) {
+        window.sessionStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+        setAccessToken(null);
+        setCurrentMember(null);
+        setAreas([]);
+        setMembers([]);
+        setProjects([]);
+        setLoadState("idle");
+        setAuthState("anonymous");
+        return;
+      }
+
+      const connectionFailure = failures.find((failure) =>
+        failure instanceof ApiError &&
+        failure.status === 0 &&
+        (failure.code === "TIMEOUT" || failure.code === "NETWORK"),
+      );
+      if (connectionFailure instanceof ApiError) {
+        setConnectionError(connectionFailure.message);
+      } else {
+        setError("No pudimos cargar toda la información. Inténtalo nuevamente.");
+      }
+      setLoadState("error");
     }
 
     loadData();

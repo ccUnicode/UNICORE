@@ -93,9 +93,10 @@ async function requestJson<T>(
     );
   }, timeoutMs);
 
+  let unauthorizedResponse: ApiError | undefined;
   let rejectOnAbort: () => void = () => {};
   const aborted = new Promise<never>((_, reject) => {
-    rejectOnAbort = () => reject(signal.reason);
+    rejectOnAbort = () => reject(unauthorizedResponse ?? signal.reason);
     signal.addEventListener("abort", rejectOnAbort, { once: true });
   });
 
@@ -105,14 +106,13 @@ async function requestJson<T>(
       response = await fetch(`${API_URL}${path}`, { ...init, signal });
     } catch {
       signal.throwIfAborted();
-      throw new ApiError(
-        "No se pudo conectar con el servidor. Inténtalo de nuevo.",
-        0,
-        "NETWORK",
-      );
+      throw networkError();
     }
 
     if (!response.ok) {
+      if (response.status === 401) {
+        unauthorizedResponse = new ApiError("Error 401", 401);
+      }
       const { message, code } = await parseErrorResponse(response);
       throw new ApiError(message, response.status, code);
     }
@@ -121,7 +121,15 @@ async function requestJson<T>(
       return undefined as T;
     }
 
-    return response.json() as Promise<T>;
+    let body: string;
+    try {
+      body = await response.text();
+    } catch {
+      signal.throwIfAborted();
+      throw networkError();
+    }
+
+    return JSON.parse(body) as T;
   }
 
   try {
@@ -130,6 +138,14 @@ async function requestJson<T>(
     clearTimeout(timer);
     signal.removeEventListener("abort", rejectOnAbort);
   }
+}
+
+function networkError(): ApiError {
+  return new ApiError(
+    "No se pudo conectar con el servidor. Inténtalo de nuevo.",
+    0,
+    "NETWORK",
+  );
 }
 
 interface ErrorResponseBody {
