@@ -1,10 +1,9 @@
 "use client";
 
-import Image from "next/image";
 import { useMemo, useState } from "react";
 import { filterAndSortMembers, type MemberDirectoryFilters } from "../people-management-utils";
 import type { ManagedArea, ManagedMember, ManagedProject } from "../people-management.types";
-import { fieldClass, memberName, displayCycle, StatusPill, PageHeading, SearchField } from "./shared";
+import { fieldClass, memberName, displayCycle, StatusPill, PageHeading, SearchField, MemberInitialsAvatar } from "./shared";
 import { uniqueDisplayValues } from "../text-normalization";
 
 const emptyFilters: MemberDirectoryFilters = {
@@ -215,12 +214,10 @@ export function MemberTable({
               >
                 <td className="px-4 py-3">
                   <div className="flex items-center gap-4">
-                    <Image
-                      src="/unicore/member-avatar.png"
-                      alt=""
-                      width={48}
-                      height={48}
-                      className="h-12 w-12 rounded-full object-cover"
+                    <MemberInitialsAvatar
+                      firstNames={member.firstNames}
+                      lastNames={member.lastNames}
+                      size="sm"
                     />
                     <button
                       type="button"

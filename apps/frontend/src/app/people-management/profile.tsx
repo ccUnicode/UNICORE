@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import { useState } from "react";
 import { authorizedJson } from "@/lib/auth-client";
 import type { ManagedArea, ManagedAreaMembership, ManagedMember, ManagedProject } from "../people-management.types";
@@ -8,7 +7,7 @@ import {
   canViewInternalMemberProfileFields,
   formatProfileDate,
 } from "../member-profile-client";
-import { dangerButton, memberName, displayCycle, messageFrom, displayRole, StatusPill, Feedback } from "./shared";
+import { dangerButton, memberName, displayCycle, messageFrom, displayRole, StatusPill, Feedback, MemberInitialsAvatar } from "./shared";
 import { ExactNameAction } from "./areas";
 import { MemberForm } from "./member-form";
 
@@ -79,13 +78,10 @@ export function MemberProfileManagementView({
       )}
       <div className="grid gap-16 xl:grid-cols-[360px_minmax(0,1fr)] 2xl:grid-cols-[439px_minmax(0,1fr)]">
         <aside className="self-start rounded-md bg-[#191822] px-12 py-14">
-          <Image
-            src="/unicore/member-avatar.png"
-            alt={`Foto de ${memberName(member)}`}
-            width={176}
-            height={176}
-            className="mx-auto h-44 w-44 rounded-full object-cover"
-            priority
+          <MemberInitialsAvatar
+            firstNames={member.firstNames}
+            lastNames={member.lastNames}
+            size="lg"
           />
           <h1 className="mt-7 text-center text-xl font-semibold">
             {memberName(member)}

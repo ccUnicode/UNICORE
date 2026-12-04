@@ -18,6 +18,37 @@ export function memberName(member: ManagedMember): string {
   return `${member.firstNames} ${member.lastNames}`.trim();
 }
 
+export function memberInitials(firstNames: string, lastNames: string): string {
+  const firstInitial = firstNames.normalize().match(/\p{L}/u)?.[0] ?? "";
+  const lastInitial = lastNames.normalize().match(/\p{L}/u)?.[0] ?? "";
+  return (firstInitial + lastInitial).toLocaleUpperCase("es") || "?";
+}
+
+const memberAvatarSizes = {
+  sm: "size-12 text-base",
+  md: "size-[50px] text-base",
+  lg: "mx-auto size-44 text-5xl",
+};
+
+export function MemberInitialsAvatar({
+  firstNames,
+  lastNames,
+  size,
+}: {
+  firstNames: string;
+  lastNames: string;
+  size: keyof typeof memberAvatarSizes;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`flex shrink-0 items-center justify-center rounded-full border border-white/10 bg-[#212330] font-bold text-white ${memberAvatarSizes[size]}`}
+    >
+      {memberInitials(firstNames, lastNames)}
+    </span>
+  );
+}
+
 export function displayCycle(cycle?: number | null): string {
   if (!cycle) return "Sin ciclo";
   const suffixes: Record<number, string> = {
