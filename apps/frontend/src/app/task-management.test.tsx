@@ -24,6 +24,44 @@ const jsonResponse = (payload: unknown, status = 200) =>
 describe("TaskManagement collaboration flow", () => {
   let dom: JSDOM;
   const originalFetch = globalThis.fetch;
+  const member = {
+    id: 1,
+    firstNames: "Ana",
+    lastNames: "Torres",
+    major: "Ingeniería de Sistemas",
+    role: "presidencia",
+  };
+  const project = {
+    id: 1,
+    name: "Portal de miembros",
+    description: null,
+    startDate: null,
+    endDate: null,
+    status: "active" as const,
+    isArchived: false,
+    phases: [],
+    memberships: [
+      { id: 1, memberId: member.id, role: "representative" as const, member },
+    ],
+  };
+  const baseTask: Task = {
+    id: 10,
+    title: "Implementar colaboración",
+    description: "Detalle de la tarea",
+    status: "in_progress",
+    priority: "high",
+    dueDate: null,
+    projectId: project.id,
+    phaseId: null,
+    assignees: [],
+    createdAt: "2026-08-03T10:00:00.000Z",
+  };
+  const otherTask: Task = {
+    ...baseTask,
+    id: 11,
+    title: "Actualizar el directorio",
+    description: "Detalle de la segunda tarea",
+  };
 
   beforeEach(() => {
     dom = new JSDOM("<!doctype html><html><body></body></html>", {
@@ -60,44 +98,6 @@ describe("TaskManagement collaboration flow", () => {
       import("./task-management"),
     ]);
     const calls: FetchCall[] = [];
-    const member = {
-      id: 1,
-      firstNames: "Ana",
-      lastNames: "Torres",
-      major: "Ingeniería de Sistemas",
-      role: "presidencia",
-    };
-    const project = {
-      id: 1,
-      name: "Portal de miembros",
-      description: null,
-      startDate: null,
-      endDate: null,
-      status: "active" as const,
-      isArchived: false,
-      phases: [],
-      memberships: [
-        { id: 1, memberId: member.id, role: "representative" as const, member },
-      ],
-    };
-    const baseTask: Task = {
-      id: 10,
-      title: "Implementar colaboración",
-      description: "Detalle de la tarea",
-      status: "in_progress" as const,
-      priority: "high" as const,
-      dueDate: null,
-      projectId: project.id,
-      phaseId: null,
-      assignees: [],
-      createdAt: "2026-08-03T10:00:00.000Z",
-    };
-    const otherTask: Task = {
-      ...baseTask,
-      id: 11,
-      title: "Actualizar el directorio",
-      description: "Detalle de la segunda tarea",
-    };
     let pendingTransition: Promise<Response> | undefined;
     let detail: Task = {
       ...baseTask,
@@ -314,6 +314,85 @@ describe("TaskManagement collaboration flow", () => {
       cleanup();
     }
   });
+
+  for (const refreshList of [false, true]) {
+    it(
+      refreshList
+        ? "preserves a newer list query when a pending status change resolves"
+        : "updates the list row without a notice when a pending status change resolves",
+      async () => {
+        const { act, cleanup, fireEvent, render, within } = await import(
+          "@testing-library/react"
+        );
+        const { default: TaskManagement } = await import("./task-management");
+        const { promise, resolve } = Promise.withResolvers<Response>();
+        const updatedTask: Task = { ...baseTask, status: "in_review" };
+        const refreshedTask: Task = { ...baseTask, status: "done" };
+        let patchStarted = false;
+
+        globalThis.fetch = async (input, init) => {
+          const url = new URL(String(input));
+          if (url.pathname === "/projects/1") return jsonResponse(project);
+          if (url.pathname === "/tasks/10") return jsonResponse(baseTask);
+          if (url.pathname === "/tasks/10/status" && init?.method === "PATCH") {
+            patchStarted = true;
+            return promise;
+          }
+          if (url.pathname === "/tasks") {
+            return jsonResponse({
+              data: [url.searchParams.has("priority") ? refreshedTask : baseTask],
+              meta: { total: 1, page: 1, limit: 10, lastPage: 1 },
+            });
+          }
+          return jsonResponse({ message: "Unexpected request" }, 500);
+        };
+
+        const view = render(
+          <TaskManagement
+            projects={[project]}
+            accessToken="mock-token"
+            apiUrl="http://api.test"
+            currentMember={member}
+          />,
+        );
+        const row = () =>
+          within(view.getByRole("row", { name: /Implementar colaboración/ }));
+
+        try {
+          fireEvent.click(
+            await view.findByRole("button", { name: baseTask.title }),
+          );
+          fireEvent.click(
+            await view.findByRole("button", { name: "En revisión" }),
+          );
+          assert.equal(patchStarted, true);
+          fireEvent.click(view.getByRole("button", { name: /Volver a la lista/ }));
+          row().getByText("En progreso");
+
+          if (refreshList) {
+            const priority = view.getByRole("option", { name: "Alta (3)" })
+              .parentElement;
+            assert.ok(priority);
+            fireEvent.change(priority, { target: { value: "high" } });
+            await view.findByRole("row", {
+              name: /Implementar colaboración.*Completada/,
+            });
+          }
+
+          await act(async () => {
+            resolve(jsonResponse(updatedTask));
+          });
+          row().getByText(refreshList ? "Completada" : "En revisión");
+          assert.equal(
+            view.queryByText(/Estado de «Implementar colaboración»/),
+            null,
+          );
+        } finally {
+          cleanup();
+        }
+      },
+    );
+  }
 
   it("allows unavailable members and excludes disabled members when assigning tasks per FR-55", async () => {
     const [{ cleanup, fireEvent, render }, { default: TaskManagement }] =

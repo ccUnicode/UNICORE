@@ -357,6 +357,8 @@ export default function TaskManagement({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const statusTransitionVersion = useRef(0);
+  const taskQueryVersion = useRef(0);
+  const pendingStatusTransitions = useRef(new Map<number, number>());
   const [commentDrafts, setCommentDrafts] = useState<Record<number, string>>(
     {},
   );
@@ -577,6 +579,10 @@ export default function TaskManagement({
   }, [selectedProjectId, statusFilter, priorityFilter, debouncedSearch]);
 
   const loadTasks = useCallback(async (isCurrent?: () => boolean) => {
+    const queryVersion = isCurrent
+      ? taskQueryVersion.current
+      : ++taskQueryVersion.current;
+    const isCurrentQuery = () => taskQueryVersion.current === queryVersion;
     if (selectedProjectId === null) {
       setTasks([]);
       setMeta(null);
@@ -599,18 +605,18 @@ export default function TaskManagement({
         accessToken,
         path,
       );
-      if (isCurrent && !isCurrent()) return;
+      if (!isCurrentQuery() || (isCurrent && !isCurrent())) return;
       setTasks(payload.data);
       setMeta(payload.meta);
     } catch (currentError) {
-      if (isCurrent && !isCurrent()) return;
+      if (!isCurrentQuery() || (isCurrent && !isCurrent())) return;
       setError(
         currentError instanceof Error
           ? currentError.message
           : "No se pudieron cargar las tareas",
       );
     } finally {
-      if (!isCurrent) setTasksLoading(false);
+      if (!isCurrent && isCurrentQuery()) setTasksLoading(false);
     }
   }, [
     selectedProjectId,
@@ -710,13 +716,15 @@ export default function TaskManagement({
     if (!taskDetail || nextStatus === taskDetail.status) return;
     const taskId = taskDetail.id;
     const transitionVersion = ++statusTransitionVersion.current;
+    const queryVersion = taskQueryVersion.current;
+    pendingStatusTransitions.current.set(taskId, transitionVersion);
     const isCurrent = () =>
       statusTransitionVersion.current === transitionVersion;
     setLoading(true);
     setError("");
     setNotice("");
     try {
-      await requestJson<Task>(
+      const updatedTask = await requestJson<Task>(
         apiUrl,
         accessToken,
         `/tasks/${taskId}/status`,
@@ -725,12 +733,24 @@ export default function TaskManagement({
           body: JSON.stringify({ status: nextStatus }),
         },
       );
+      if (
+        taskQueryVersion.current === queryVersion &&
+        pendingStatusTransitions.current.get(taskId) === transitionVersion
+      ) {
+        setTasks((current) =>
+          current.map((task) =>
+            task.id === taskId ? { ...task, status: updatedTask.status } : task,
+          ),
+        );
+      }
       if (!isCurrent()) return;
       setNotice(
         `Estado de «${taskDetail.title}» cambiado a: ${TASK_STATUS_LABELS[nextStatus]}`,
       );
       // Refresh list & detail
-      await loadTasks(isCurrent);
+      if (taskQueryVersion.current === queryVersion) {
+        await loadTasks(isCurrent);
+      }
       if (!isCurrent()) return;
       const detail = await requestJson<Task>(
         apiUrl,
@@ -749,6 +769,9 @@ export default function TaskManagement({
           : "Error al cambiar el estado de la tarea",
       );
     } finally {
+      if (pendingStatusTransitions.current.get(taskId) === transitionVersion) {
+        pendingStatusTransitions.current.delete(taskId);
+      }
       if (isCurrent()) setLoading(false);
     }
   };
