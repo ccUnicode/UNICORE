@@ -391,6 +391,71 @@ describe("TaskManagement collaboration flow", () => {
     }
   });
 
+  it("refreshes the reopened task after a pending status change", async () => {
+    const { act, cleanup, fireEvent, render } = await import(
+      "@testing-library/react"
+    );
+    const { default: TaskManagement } = await import("./task-management");
+    const { promise, resolve } = Promise.withResolvers<Response>();
+    let savedTask = baseTask;
+    let patchStarted = false;
+
+    globalThis.fetch = async (input, init) => {
+      const { pathname } = new URL(String(input));
+      if (pathname === "/projects/1") return jsonResponse(project);
+      if (pathname === "/tasks/10") return jsonResponse(savedTask);
+      if (pathname === "/tasks/10/status" && init?.method === "PATCH") {
+        patchStarted = true;
+        return promise;
+      }
+      if (pathname === "/tasks") {
+        return jsonResponse({
+          data: [savedTask],
+          meta: { total: 1, page: 1, limit: 10, lastPage: 1 },
+        });
+      }
+      return jsonResponse({ message: "Unexpected request" }, 500);
+    };
+
+    const view = render(
+      <TaskManagement
+        projects={[project]}
+        accessToken="mock-token"
+        apiUrl="http://api.test"
+        currentMember={member}
+      />,
+    );
+
+    try {
+      fireEvent.click(await view.findByRole("button", { name: baseTask.title }));
+      fireEvent.click(await view.findByRole("button", { name: "En revisión" }));
+      assert.equal(patchStarted, true);
+      fireEvent.click(view.getByRole("button", { name: /Volver a la lista/ }));
+      fireEvent.click(await view.findByRole("button", { name: baseTask.title }));
+      const doneButton = (await view.findByRole("button", {
+        name: "Completada",
+      })) as HTMLButtonElement;
+      assert.equal(doneButton.disabled, true);
+
+      await act(async () => {
+        savedTask = { ...baseTask, status: "in_review" };
+        resolve(jsonResponse(savedTask));
+      });
+
+      const reviewButton = view.getByRole("button", {
+        name: "En revisión",
+      }) as HTMLButtonElement;
+      assert.equal(reviewButton.disabled, true);
+      assert.equal(doneButton.disabled, false);
+      assert.equal(
+        view.queryByText(/Estado de «Implementar colaboración»/),
+        null,
+      );
+    } finally {
+      cleanup();
+    }
+  });
+
   it("allows unavailable members and excludes disabled members when assigning tasks per FR-55", async () => {
     const [{ cleanup, fireEvent, render }, { default: TaskManagement }] =
       await Promise.all([

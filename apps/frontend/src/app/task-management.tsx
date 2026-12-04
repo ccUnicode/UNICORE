@@ -350,6 +350,7 @@ export default function TaskManagement({
   const [page, setPage] = useState(1);
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
   const [taskDetail, setTaskDetail] = useState<Task | null>(null);
+  const [taskDetailVersion, setTaskDetailVersion] = useState(0);
 
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -626,9 +627,11 @@ export default function TaskManagement({
   ]);
 
   const latestLoadTasks = useRef(loadTasks);
+  const latestSelectedTaskId = useRef(selectedTaskId);
   useLayoutEffect(() => {
     latestLoadTasks.current = loadTasks;
-  }, [loadTasks]);
+    latestSelectedTaskId.current = selectedTaskId;
+  }, [loadTasks, selectedTaskId]);
 
   useEffect(() => {
     void loadTasks();
@@ -669,7 +672,7 @@ export default function TaskManagement({
     return () => {
       ignore = true;
     };
-  }, [selectedTaskId, apiUrl, accessToken, selectedProjectId]);
+  }, [selectedTaskId, apiUrl, accessToken, selectedProjectId, taskDetailVersion]);
 
   // Search filter
   // Search filtering is now handled on the backend
@@ -734,19 +737,14 @@ export default function TaskManagement({
         },
       );
       await latestLoadTasks.current();
-      if (!isCurrent()) return;
-      setNotice(
-        `Estado de «${taskDetail.title}» cambiado a: ${TASK_STATUS_LABELS[nextStatus]}`,
-      );
-      const detail = await requestJson<Task>(
-        apiUrl,
-        accessToken,
-        `/tasks/${taskId}`,
-      );
-      if (!isCurrent()) return;
-      setTaskDetail((current) =>
-        current?.id === detail.id ? detail : current,
-      );
+      if (isCurrent()) {
+        setNotice(
+          `Estado de «${taskDetail.title}» cambiado a: ${TASK_STATUS_LABELS[nextStatus]}`,
+        );
+      }
+      if (latestSelectedTaskId.current === taskId) {
+        setTaskDetailVersion((version) => version + 1);
+      }
     } catch (currentError) {
       if (!isCurrent()) return;
       setError(
