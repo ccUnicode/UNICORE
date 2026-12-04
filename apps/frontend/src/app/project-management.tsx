@@ -1799,7 +1799,7 @@ export function ProjectCard({
 }) {
   const status = project.isArchived ? "archived" : project.status;
   return (
-    <article className="rounded-md border border-white/10 bg-[#20212c] p-6 transition hover:border-indigo-400/35">
+    <article className="relative cursor-pointer rounded-md border border-white/10 bg-[#20212c] p-6 transition hover:border-indigo-400/35">
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <p className="text-xs font-bold uppercase tracking-wider text-indigo-300">
@@ -1847,7 +1847,8 @@ export function ProjectCard({
         <button
           type="button"
           onClick={onOpen}
-          className="text-sm font-bold text-indigo-300 hover:text-indigo-200"
+          aria-label={`Ver detalle de ${project.name}`}
+          className="text-sm font-bold text-indigo-300 hover:text-indigo-200 focus-visible:ring-2 focus-visible:ring-indigo-400 after:absolute after:inset-0 after:content-['']"
         >
           Ver detalle →
         </button>
