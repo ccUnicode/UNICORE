@@ -450,6 +450,40 @@ describe("API connection notices", () => {
     );
   }
 
+  const credentialEdits = [
+    { field: "student code", label: "Código de estudiante", value: "20260002" },
+    { field: "password", label: /^Contraseña$/, value: "anotherPassword123" },
+  ];
+  for (const { field, label, value } of credentialEdits) {
+    it(`shows Ingresar when the ${field} changes before a network failure`, async (context) => {
+      const { fireEvent, render } = await import("@testing-library/react");
+      const { default: Login } = await import("../app/login/login");
+      const response = deferred<Response>();
+      const fetchLogin = context.mock.method(globalThis, "fetch", () =>
+        response.promise,
+      );
+
+      const view = render(withRouter(createElement(Login)));
+      fireEvent.change(view.getByLabelText("Código de estudiante"), {
+        target: { value: "20260001" },
+      });
+      fireEvent.change(view.getByLabelText(/^Contraseña$/), {
+        target: { value: "password123456" },
+      });
+      fireEvent.click(view.getByRole("button", { name: "Ingresar" }));
+      assert.equal(fetchLogin.mock.callCount(), 1);
+      assert.ok(view.getByRole("button", { name: "Ingresando…" }));
+
+      fireEvent.change(view.getByLabelText(label), { target: { value } });
+      response.resolve(interruptedBody());
+
+      await view.findByText(networkMessage);
+      const submit = view.getByRole("button", { name: "Ingresar" });
+      assert.equal(submit.hasAttribute("disabled"), false);
+      assert.equal(view.queryByRole("button", { name: "Reintentar" }), null);
+    });
+  }
+
   for (const code of ["TIMEOUT", "NETWORK"] as const) {
     it(`shows the ${code} message and resubmits login on retry`, async (context) => {
       const { fireEvent, render } = await import("@testing-library/react");

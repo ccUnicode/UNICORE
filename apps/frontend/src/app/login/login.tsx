@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, AUTH_TOKEN_STORAGE_KEY, postJson } from "@/lib/auth-client";
 import { BrandLogo } from "../components/brand-logo";
 import { BRAND_LOGO_WIDTHS } from "../components/brand-logo.config";
@@ -82,6 +82,7 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const credentialsRevision = useRef(0);
   const [loginError, setLoginError] = useState<{
     message: string;
     canRetry: boolean;
@@ -93,6 +94,11 @@ export default function Login() {
       router.replace("/dashboard");
     }
   }, [router]);
+
+  function clearErrorOnCredentialEdit() {
+    credentialsRevision.current++;
+    setLoginError(null);
+  }
 
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -108,6 +114,7 @@ export default function Login() {
       return;
     }
 
+    const submittedRevision = credentialsRevision.current;
     setSubmitting(true);
 
     try {
@@ -121,15 +128,16 @@ export default function Login() {
       );
       router.replace("/dashboard");
     } catch (currentError) {
-      const canRetry =
+      const isConnectionError =
         currentError instanceof ApiError &&
         currentError.status === 0 &&
         (currentError.code === "TIMEOUT" || currentError.code === "NETWORK");
       setLoginError({
-        message: canRetry
+        message: isConnectionError
           ? currentError.message
           : getLoginErrorMessage(currentError),
-        canRetry,
+        canRetry:
+          isConnectionError && credentialsRevision.current === submittedRevision,
       });
       setSubmitting(false);
     }
@@ -186,7 +194,7 @@ export default function Login() {
                   value={studentCode}
                   onChange={(event) => {
                     setStudentCode(event.target.value);
-                    if (loginError) setLoginError(null);
+                    clearErrorOnCredentialEdit();
                   }}
                   required
                   maxLength={20}
@@ -210,7 +218,7 @@ export default function Login() {
                     value={password}
                     onChange={(event) => {
                       setPassword(event.target.value);
-                      if (loginError) setLoginError(null);
+                      clearErrorOnCredentialEdit();
                     }}
                     required
                     minLength={12}
