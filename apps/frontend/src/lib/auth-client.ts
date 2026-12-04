@@ -146,6 +146,10 @@ async function requestJson<T>(
       throw networkError();
     }
 
+    if (allowNoContent && body === "") {
+      return undefined as T;
+    }
+
     return JSON.parse(body) as T;
   }
 

@@ -59,6 +59,26 @@ describe("auth-client", () => {
     postJson: (timeoutMs?: number) => postJson<Payload>("/test", payload, timeoutMs),
   };
 
+  describe("authorizedJson without a response body", () => {
+    for (const status of [200, 204]) {
+      it(`returns undefined for a PUT with an empty ${status} response`, async (context) => {
+        context.mock.method(
+          globalThis,
+          "fetch",
+          async (_url: FetchInput, init?: RequestInit) => {
+            assert.equal(init?.method, "PUT");
+            return new Response(status === 200 ? "" : null, { status });
+          },
+        );
+
+        const result = await authorizedJson<void>("/test", "token", {
+          method: "PUT",
+        });
+        assert.equal(result, undefined);
+      });
+    }
+  });
+
   for (const [name, request] of Object.entries(clients)) {
     describe(name, () => {
       it("reports a timeout and aborts fetch", async (context) => {
