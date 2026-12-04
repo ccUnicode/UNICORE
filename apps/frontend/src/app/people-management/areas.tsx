@@ -95,7 +95,6 @@ export function AreasManagementView({
                 onClick={() => onSelectArea(metric.area.id)}
                 className="text-left"
               >
-                <div className="mb-4 h-[244px] w-full rounded-md bg-[#d9d9d9]" />
                 <div className="flex flex-wrap gap-2">
                   <StatusPill
                     value={metric.area.isArchived ? "archived" : "active"}

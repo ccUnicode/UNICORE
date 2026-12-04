@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, beforeEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import { JSDOM } from "jsdom";
 import { formatProjectProgress, ProgressBar } from "./project-progress";
 import type { Project, ProjectPhase } from "./project-management";
@@ -111,6 +111,52 @@ describe("Project progress UI components", () => {
       <ProjectCard project={projectWithoutTasks} onOpen={() => {}} />,
     );
     assert.ok(getCard2Text("Sin tareas"));
+  });
+
+  const projectForOpening: Project = {
+    id: 3,
+    name: "Proyecto Gamma",
+    description: null,
+    startDate: null,
+    endDate: null,
+    status: "active",
+    isArchived: false,
+    phases: [],
+    memberships: [],
+  };
+
+  it("extends the only button over the card and opens the project once", async () => {
+    const { fireEvent, render, within } = await import("@testing-library/react");
+    const onOpen = mock.fn();
+    const { getByRole } = render(
+      <ProjectCard project={projectForOpening} onOpen={onOpen} />,
+    );
+    const card = getByRole("article");
+    const button = within(card).getByRole("button");
+
+    // JSDOM does not hit-test pseudo-elements. Check the overlay and its activation separately.
+    assert.ok(card.classList.contains("relative"));
+    for (const className of [
+      "after:absolute",
+      "after:inset-0",
+      "after:content-['']",
+    ]) {
+      assert.ok(button.classList.contains(className));
+    }
+    fireEvent.click(button);
+    assert.equal(onOpen.mock.callCount(), 1);
+  });
+
+  it("includes the project name in the detail button's accessible name", async () => {
+    const { render } = await import("@testing-library/react");
+    const { getByRole } = render(
+      <ProjectCard project={projectForOpening} onOpen={() => {}} />,
+    );
+    const label = "Ver detalle de Proyecto Gamma";
+    assert.equal(
+      getByRole("button", { name: label }).getAttribute("aria-label"),
+      label,
+    );
   });
 
   it("renders project advance and phase advance in ProjectDetail (50 % and 'Sin tareas' for phases without tasks)", async () => {
