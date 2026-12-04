@@ -359,6 +359,8 @@ export default function TaskManagement({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const statusTransitionVersion = useRef(0);
+  const savingStatusTasks = useRef(new Set<number>());
+  const [pendingStatusTasks, setPendingStatusTasks] = useState<number[]>([]);
   const taskQueryVersion = useRef(0);
   const [commentDrafts, setCommentDrafts] = useState<Record<number, string>>(
     {},
@@ -645,6 +647,7 @@ export default function TaskManagement({
     }
 
     let ignore = false;
+    const canConfirmStatus = !savingStatusTasks.current.has(selectedTaskId);
     const loadDetail = async () => {
       setLoading(true);
       setError("");
@@ -654,7 +657,16 @@ export default function TaskManagement({
           accessToken,
           `/tasks/${selectedTaskId}`,
         );
-        if (!ignore) setTaskDetail(detail);
+        if (!ignore) {
+          setTaskDetail(detail);
+          if (canConfirmStatus && !savingStatusTasks.current.has(detail.id)) {
+            setPendingStatusTasks((current) =>
+              current.includes(detail.id)
+                ? current.filter((id) => id !== detail.id)
+                : current,
+            );
+          }
+        }
       } catch (currentError) {
         if (!ignore) {
           setError(
@@ -720,10 +732,13 @@ export default function TaskManagement({
   const handleTransition = async (nextStatus: TaskStatus) => {
     if (!taskDetail || nextStatus === taskDetail.status) return;
     const taskId = taskDetail.id;
+    if (loading || pendingStatusTasks.includes(taskId)) return;
     const transitionVersion = ++statusTransitionVersion.current;
     const isCurrent = () =>
       statusTransitionVersion.current === transitionVersion;
     setLoading(true);
+    savingStatusTasks.current.add(taskId);
+    setPendingStatusTasks((current) => [...current, taskId]);
     setError("");
     setNotice("");
     try {
@@ -736,7 +751,8 @@ export default function TaskManagement({
           body: JSON.stringify({ status: nextStatus }),
         },
       );
-      await latestLoadTasks.current();
+      savingStatusTasks.current.delete(taskId);
+      void latestLoadTasks.current();
       if (isCurrent()) {
         setNotice(
           `Estado de «${taskDetail.title}» cambiado a: ${TASK_STATUS_LABELS[nextStatus]}`,
@@ -744,8 +760,12 @@ export default function TaskManagement({
       }
       if (latestSelectedTaskId.current === taskId) {
         setTaskDetailVersion((version) => version + 1);
+      } else {
+        setPendingStatusTasks((current) => current.filter((id) => id !== taskId));
       }
     } catch (currentError) {
+      savingStatusTasks.current.delete(taskId);
+      setPendingStatusTasks((current) => current.filter((id) => id !== taskId));
       if (!isCurrent()) return;
       setError(
         currentError instanceof Error
@@ -1692,7 +1712,12 @@ export default function TaskManagement({
                         <button
                           key={st}
                           type="button"
-                          disabled={isActive || !isAllowed}
+                          disabled={
+                            isActive ||
+                            !isAllowed ||
+                            loading ||
+                            pendingStatusTasks.includes(taskDetail.id)
+                          }
                           title={
                             !isActive && !followsOrder
                               ? "Solo se puede avanzar o retroceder un paso"
