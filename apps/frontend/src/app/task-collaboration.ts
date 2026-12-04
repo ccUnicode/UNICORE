@@ -19,8 +19,12 @@ export function formatTaskStatusError(message: string): string {
     return message;
   }
 
-  const origin = TASK_STATUS_LABELS[from as TaskStatus];
-  const destination = TASK_STATUS_LABELS[to as TaskStatus];
+  return formatTaskStatusRule(from as TaskStatus, to as TaskStatus);
+}
+
+export function formatTaskStatusRule(from: TaskStatus, to: TaskStatus): string {
+  const origin = TASK_STATUS_LABELS[from];
+  const destination = TASK_STATUS_LABELS[to];
   return (
     `No se puede pasar la tarea de «${origin}» a «${destination}». ` +
     "El orden es Por hacer → En progreso → En revisión → Completada, " +

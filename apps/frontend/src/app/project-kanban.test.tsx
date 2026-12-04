@@ -1025,4 +1025,34 @@ describe("ProjectKanban UI and ProjectDetail Tab integration", () => {
         "y solo se puede avanzar o retroceder un paso.",
     );
   });
+
+  it("explains an invalid drop without requesting a status change", async () => {
+    const { render, fireEvent } = await import("@testing-library/react");
+    let fetchCalls = 0;
+    globalThis.fetch = async () => {
+      fetchCalls += 1;
+      return new Response(null, { status: 500 });
+    };
+
+    const view = render(
+      <ProjectKanbanBoard
+        project={sampleProject}
+        currentMember={representativeMember}
+        apiUrl="http://localhost:3000/api"
+        accessToken="dummy-token"
+        onRefresh={async () => {}}
+        initialTasks={sampleTasks}
+      />,
+    );
+
+    fireEvent.drop(view.getByTestId("kanban-column-done"), {
+      dataTransfer: { getData: () => "1" },
+    });
+    view.getByText(
+      "No se puede pasar la tarea de «Por hacer» a «Completada». " +
+        "El orden es Por hacer → En progreso → En revisión → Completada, " +
+        "y solo se puede avanzar o retroceder un paso.",
+    );
+    assert.equal(fetchCalls, 0);
+  });
 });

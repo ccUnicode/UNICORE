@@ -4,8 +4,18 @@ import {
   appendCommentToMatchingTask,
   appendTaskComment,
   formatTaskStatusError,
+  formatTaskStatusRule,
   TaskCommentItem,
 } from "./task-collaboration";
+
+it("explains the order when a task would skip a status", () => {
+  assert.equal(
+    formatTaskStatusRule("todo", "done"),
+    "No se puede pasar la tarea de «Por hacer» a «Completada». " +
+      "El orden es Por hacer → En progreso → En revisión → Completada, " +
+      "y solo se puede avanzar o retroceder un paso.",
+  );
+});
 
 describe("formatTaskStatusError", () => {
   it("translates invalid transitions between known statuses", () => {
