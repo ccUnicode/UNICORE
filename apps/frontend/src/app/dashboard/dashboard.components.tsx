@@ -46,10 +46,30 @@ export function Logo({ compact = false }: { compact?: boolean }) {
   );
 }
 
-export function SessionLoadingView() {
+export function SessionLoadingView({
+  error,
+  onRetry,
+}: { error?: string; onRetry?: () => void } = {}) {
   return (
     <main className="grid min-h-screen place-items-center bg-[#060610] text-white">
-      <p className="text-sm text-white/60">Validando sesión…</p>
+      {error ? (
+        <div className="space-y-4 px-5 text-center">
+          <p role="alert" className="text-sm text-white/60">
+            {error}
+          </p>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="inline-flex rounded-md bg-[#4067c9] px-4 py-2.5 text-sm font-semibold hover:bg-[#5278d5]"
+            >
+              Reintentar
+            </button>
+          )}
+        </div>
+      ) : (
+        <p className="text-sm text-white/60">Validando sesión…</p>
+      )}
     </main>
   );
 }

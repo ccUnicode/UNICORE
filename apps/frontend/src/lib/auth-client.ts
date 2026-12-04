@@ -3,6 +3,7 @@ export const API_URL =
 
 export const AUTH_TOKEN_STORAGE_KEY = "unicore.auth.v1.accessToken";
 export const READ_ONLY_STORAGE_KEY = "unicore.auth.v1.readOnly";
+export const REQUEST_TIMEOUT_MS = 15000;
 
 export class ApiError extends Error {
   constructor(
@@ -26,6 +27,7 @@ export async function authorizedJson<T>(
   path: string,
   accessToken: string,
   init: RequestInit = {},
+  timeoutMs = REQUEST_TIMEOUT_MS,
 ): Promise<T> {
   const method = (init.method ?? "GET").toUpperCase();
   if (
@@ -45,37 +47,89 @@ export async function authorizedJson<T>(
     headers.set("Content-Type", "application/json");
   }
 
-  const response = await fetch(`${API_URL}${path}`, {
-    ...init,
-    headers,
-    cache: "no-store",
-  });
-
-  if (!response.ok) {
-    const { message, code } = await parseErrorResponse(response);
-    throw new ApiError(message, response.status, code);
-  }
-
-  if (response.status === 204) {
-    return undefined as T;
-  }
-
-  return response.json() as Promise<T>;
+  return requestJson<T>(
+    path,
+    { ...init, headers, cache: "no-store" },
+    timeoutMs,
+    true,
+  );
 }
 
-export async function postJson<T>(path: string, body: unknown): Promise<T> {
-  const response = await fetch(`${API_URL}${path}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+export async function postJson<T>(
+  path: string,
+  body: unknown,
+  timeoutMs = REQUEST_TIMEOUT_MS,
+): Promise<T> {
+  return requestJson<T>(
+    path,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+    timeoutMs,
+  );
+}
+
+async function requestJson<T>(
+  path: string,
+  init: RequestInit,
+  timeoutMs: number,
+  allowNoContent = false,
+): Promise<T> {
+  const controller = new AbortController();
+  const signal = init.signal
+    ? AbortSignal.any([init.signal, controller.signal])
+    : controller.signal;
+  signal.throwIfAborted();
+
+  const timer = setTimeout(() => {
+    controller.abort(
+      new ApiError(
+        "El servidor no respondió a tiempo. Revisa tu conexión e inténtalo de nuevo.",
+        0,
+        "TIMEOUT",
+      ),
+    );
+  }, timeoutMs);
+
+  let rejectOnAbort: () => void = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    rejectOnAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", rejectOnAbort, { once: true });
   });
 
-  if (!response.ok) {
-    const { message, code } = await parseErrorResponse(response);
-    throw new ApiError(message, response.status, code);
+  async function readResponse(): Promise<T> {
+    let response: Response;
+    try {
+      response = await fetch(`${API_URL}${path}`, { ...init, signal });
+    } catch {
+      signal.throwIfAborted();
+      throw new ApiError(
+        "No se pudo conectar con el servidor. Inténtalo de nuevo.",
+        0,
+        "NETWORK",
+      );
+    }
+
+    if (!response.ok) {
+      const { message, code } = await parseErrorResponse(response);
+      throw new ApiError(message, response.status, code);
+    }
+
+    if (allowNoContent && response.status === 204) {
+      return undefined as T;
+    }
+
+    return response.json() as Promise<T>;
   }
 
-  return response.json() as Promise<T>;
+  try {
+    return await Promise.race([aborted, readResponse()]);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", rejectOnAbort);
+  }
 }
 
 interface ErrorResponseBody {

@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { AUTH_TOKEN_STORAGE_KEY, postJson } from "@/lib/auth-client";
+import { ApiError, AUTH_TOKEN_STORAGE_KEY, postJson } from "@/lib/auth-client";
 import { BrandLogo } from "../components/brand-logo";
 import { BRAND_LOGO_WIDTHS } from "../components/brand-logo.config";
 import {
@@ -118,7 +118,13 @@ export default function Login() {
       );
       router.replace("/dashboard");
     } catch (currentError) {
-      setLoginError(getLoginErrorMessage(currentError));
+      setLoginError(
+        currentError instanceof ApiError &&
+          currentError.status === 0 &&
+          (currentError.code === "TIMEOUT" || currentError.code === "NETWORK")
+          ? currentError.message
+          : getLoginErrorMessage(currentError),
+      );
       setSubmitting(false);
     }
   };

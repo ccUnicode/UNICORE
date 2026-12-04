@@ -88,6 +88,9 @@ function DashboardContent() {
   const [ownProjectsError, setOwnProjectsError] = useState(false);
   const [loadState, setLoadState] = useState<LoadState>("idle");
   const [error, setError] = useState("");
+  const [connectionError, setConnectionError] = useState("");
+  const [sessionAttempt, setSessionAttempt] = useState(0);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [memberProfileState, setMemberProfileState] = useState<
     MemberProfileLoadResult | { status: "idle" | "loading" }
   >({ status: "idle" });
@@ -120,8 +123,16 @@ function DashboardContent() {
           String(Boolean(member.readOnly)),
         );
         setAuthState("authenticated");
-      } catch {
+      } catch (currentError) {
         if (ignore) return;
+        if (
+          currentError instanceof ApiError &&
+          currentError.status === 0 &&
+          (currentError.code === "TIMEOUT" || currentError.code === "NETWORK")
+        ) {
+          setConnectionError(currentError.message);
+          return;
+        }
         window.sessionStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
         setAuthState("anonymous");
       }
@@ -132,7 +143,7 @@ function DashboardContent() {
     return () => {
       ignore = true;
     };
-  }, []);
+  }, [sessionAttempt]);
 
   useEffect(() => {
     if (authState === "anonymous") {
@@ -183,7 +194,15 @@ function DashboardContent() {
           return;
         }
 
-        setError("No pudimos cargar toda la información. Inténtalo nuevamente.");
+        if (
+          currentError instanceof ApiError &&
+          currentError.status === 0 &&
+          (currentError.code === "TIMEOUT" || currentError.code === "NETWORK")
+        ) {
+          setConnectionError(currentError.message);
+        } else {
+          setError("No pudimos cargar toda la información. Inténtalo nuevamente.");
+        }
         setLoadState("error");
       }
     }
@@ -193,7 +212,7 @@ function DashboardContent() {
     return () => {
       ignore = true;
     };
-  }, [accessToken, authState, currentMemberRole]);
+  }, [accessToken, authState, currentMemberRole, loadAttempt]);
 
   useEffect(() => {
     if (
@@ -387,6 +406,23 @@ function DashboardContent() {
   const availableMembers = members.filter(
     (member) => member.availabilityStatus === "available",
   ).length;
+
+  if (connectionError) {
+    return (
+      <SessionLoadingView
+        error={connectionError}
+        onRetry={() => {
+          setConnectionError("");
+          if (authState === "authenticated") {
+            setLoadState("loading");
+            setLoadAttempt((attempt) => attempt + 1);
+          } else {
+            setSessionAttempt((attempt) => attempt + 1);
+          }
+        }}
+      />
+    );
+  }
 
   if (authState !== "authenticated" || !currentMember || !accessToken) {
     return <SessionLoadingView />;
