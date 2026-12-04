@@ -52,11 +52,13 @@ describe("TaskManagement collaboration flow", () => {
   });
 
   it("loads collaboration, posts a comment, and refreshes history after a status change", async () => {
-    const [{ cleanup, fireEvent, render, waitFor }, { default: TaskManagement }] =
-      await Promise.all([
-        import("@testing-library/react"),
-        import("./task-management"),
-      ]);
+    const [
+      { cleanup, fireEvent, render, waitFor, within },
+      { default: TaskManagement },
+    ] = await Promise.all([
+      import("@testing-library/react"),
+      import("./task-management"),
+    ]);
     const calls: FetchCall[] = [];
     const member = {
       id: 1,
@@ -78,7 +80,7 @@ describe("TaskManagement collaboration flow", () => {
         { id: 1, memberId: member.id, role: "representative" as const, member },
       ],
     };
-    const baseTask = {
+    const baseTask: Task = {
       id: 10,
       title: "Implementar colaboración",
       description: "Detalle de la tarea",
@@ -151,6 +153,12 @@ describe("TaskManagement collaboration flow", () => {
         );
       }
       if (requestUrl.pathname === "/tasks/10/status" && method === "PATCH") {
+        if (detail.status === "in_review") {
+          return jsonResponse(
+            { message: "Cannot transition task from todo to done" },
+            400,
+          );
+        }
         detail = {
           ...detail,
           status: "in_review",
@@ -216,6 +224,28 @@ describe("TaskManagement collaboration flow", () => {
         true,
       );
 
+      const statusCard = view.getByRole("heading", {
+        name: "Estado",
+      }).parentElement;
+      assert.ok(statusCard);
+      within(statusCard).getByText(
+        "Orden: Por hacer → En progreso → En revisión → Completada. " +
+          "Puedes avanzar o retroceder un paso. El estado se cambia aquí, " +
+          "no desde «Editar».",
+      );
+      const blocked = view.getByRole("button", {
+        name: "Completada",
+      }) as HTMLButtonElement;
+      assert.equal(blocked.disabled, true);
+      assert.equal(
+        blocked.title,
+        "Solo se puede avanzar o retroceder un paso",
+      );
+      assert.equal(
+        view.getByRole("button", { name: "En progreso" }).hasAttribute("title"),
+        false,
+      );
+
       fireEvent.click(view.getByRole("button", { name: "En revisión" }));
       await waitFor(() =>
         assert.match(
@@ -229,6 +259,21 @@ describe("TaskManagement collaboration flow", () => {
             method === "PATCH" && pathname === "/tasks/10/status",
         ),
         true,
+      );
+      const statusNotice =
+        "Estado de «Implementar colaboración» cambiado a: En revisión";
+      await view.findByText(statusNotice);
+      fireEvent.click(view.getByRole("button", { name: /Volver a la lista/ }));
+      assert.equal(view.queryByText(statusNotice), null);
+      fireEvent.click(
+        await view.findByRole("button", { name: "Implementar colaboración" }),
+      );
+
+      fireEvent.click(await view.findByRole("button", { name: "Completada" }));
+      await view.findByText(
+        "No se puede pasar la tarea de «Por hacer» a «Completada». " +
+          "El orden es Por hacer → En progreso → En revisión → Completada, " +
+          "y solo se puede avanzar o retroceder un paso.",
       );
     } finally {
       cleanup();

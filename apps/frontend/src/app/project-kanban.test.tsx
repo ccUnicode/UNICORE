@@ -998,4 +998,39 @@ describe("ProjectKanban UI and ProjectDetail Tab integration", () => {
       assert.ok(todoColumn.querySelector('[data-testid="kanban-card-1"]'));
     });
   });
+
+  it("explains a rejected status transition in Spanish", async () => {
+    const { render, fireEvent } = await import("@testing-library/react");
+    const representativeMember: Member = {
+      id: 100,
+      firstNames: "Ana",
+      lastNames: "Torres",
+      major: "Sistemas",
+      role: "miembro",
+    };
+
+    globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({ message: "Cannot transition task from todo to done" }),
+        { status: 400, headers: { "Content-Type": "application/json" } },
+      );
+
+    const view = render(
+      <ProjectKanbanBoard
+        project={sampleProject}
+        currentMember={representativeMember}
+        apiUrl="http://localhost:3000/api"
+        accessToken="dummy-token"
+        onRefresh={async () => {}}
+        initialTasks={sampleTasks}
+      />,
+    );
+
+    fireEvent.click(view.getByTestId("kanban-move-btn-1-in_progress"));
+    await view.findByText(
+      "No se puede pasar la tarea de «Por hacer» a «Completada». " +
+        "El orden es Por hacer → En progreso → En revisión → Completada, " +
+        "y solo se puede avanzar o retroceder un paso.",
+    );
+  });
 });

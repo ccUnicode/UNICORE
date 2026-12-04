@@ -1,11 +1,20 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  FormEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   appendCommentToMatchingTask,
   CollaborationMember,
   formatCollaborationTimestamp,
+  formatTaskStatusError,
   TaskCommentItem,
+  TASK_STATUS_LABELS,
 } from "./task-collaboration";
 
 type Area = {
@@ -185,19 +194,19 @@ const PRIORITY_INFO: Record<
 
 const STATUS_INFO: Record<TaskStatus, { label: string; style: string }> = {
   todo: {
-    label: "Por hacer",
+    label: TASK_STATUS_LABELS.todo,
     style: "bg-zinc-800 text-zinc-300 border border-zinc-700/55",
   },
   in_progress: {
-    label: "En progreso",
+    label: TASK_STATUS_LABELS.in_progress,
     style: "bg-indigo-500/10 text-indigo-400 border border-indigo-500/20",
   },
   in_review: {
-    label: "En revisión",
+    label: TASK_STATUS_LABELS.in_review,
     style: "bg-amber-500/10 text-amber-400 border border-amber-500/20",
   },
   done: {
-    label: "Completada",
+    label: TASK_STATUS_LABELS.done,
     style: "bg-lime-500/10 text-lime-400 border border-lime-500/20",
   },
 };
@@ -347,6 +356,7 @@ export default function TaskManagement({
   const [tasksLoading, setTasksLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const taskViewVersion = useRef(0);
   const [commentDrafts, setCommentDrafts] = useState<Record<number, string>>(
     {},
   );
@@ -695,6 +705,7 @@ export default function TaskManagement({
   const handleTransition = async (nextStatus: TaskStatus) => {
     if (!taskDetail || nextStatus === taskDetail.status) return;
     const taskId = taskDetail.id;
+    const viewVersion = taskViewVersion.current;
     setLoading(true);
     setError("");
     setNotice("");
@@ -708,7 +719,11 @@ export default function TaskManagement({
           body: JSON.stringify({ status: nextStatus }),
         },
       );
-      setNotice(`Estado de la tarea cambiado a: ${STATUS_INFO[nextStatus].label}`);
+      if (taskViewVersion.current === viewVersion) {
+        setNotice(
+          `Estado de «${taskDetail.title}» cambiado a: ${TASK_STATUS_LABELS[nextStatus]}`,
+        );
+      }
       // Refresh list & detail
       await loadTasks();
       const detail = await requestJson<Task>(
@@ -722,7 +737,7 @@ export default function TaskManagement({
     } catch (currentError) {
       setError(
         currentError instanceof Error
-          ? currentError.message
+          ? formatTaskStatusError(currentError.message)
           : "Error al cambiar el estado de la tarea",
       );
     } finally {
@@ -1028,6 +1043,8 @@ export default function TaskManagement({
                           <button
                             type="button"
                             onClick={() => {
+                              taskViewVersion.current += 1;
+                              setNotice("");
                               setSelectedTaskId(task.id);
                             }}
                             className="hover:text-[#5278d5] text-left transition"
@@ -1354,6 +1371,8 @@ export default function TaskManagement({
         <button
           type="button"
           onClick={() => {
+            taskViewVersion.current += 1;
+            setNotice("");
             setSelectedTaskId(null);
             setTaskDetail(null);
           }}
@@ -1651,15 +1670,20 @@ export default function TaskManagement({
                   {(["todo", "in_progress", "in_review", "done"] as TaskStatus[]).map(
                     (st) => {
                       const isActive = taskDetail.status === st;
-                      const isAllowed =
-                        canChangeStatus &&
+                      const followsOrder =
                         STATUS_TRANSITIONS[taskDetail.status]?.includes(st);
+                      const isAllowed = canChangeStatus && followsOrder;
 
                       return (
                         <button
                           key={st}
                           type="button"
                           disabled={isActive || !isAllowed}
+                          title={
+                            !isActive && !followsOrder
+                              ? "Solo se puede avanzar o retroceder un paso"
+                              : undefined
+                          }
                           onClick={() => handleTransition(st)}
                           className={`rounded px-3 py-1.5 text-xs font-semibold border transition ${
                             isActive
@@ -1675,6 +1699,11 @@ export default function TaskManagement({
                     },
                   )}
                 </div>
+                <p className="text-xs text-zinc-500">
+                  Orden: Por hacer → En progreso → En revisión → Completada.
+                  Puedes avanzar o retroceder un paso. El estado se cambia aquí,
+                  no desde «Editar».
+                </p>
               </div>
             </div>
           </div>

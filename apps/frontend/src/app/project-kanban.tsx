@@ -2,6 +2,7 @@
 
 import { DragEvent, useEffect, useState } from "react";
 import type { Member, Project, ProjectPhase } from "./project-management";
+import { formatTaskStatusError } from "./task-collaboration";
 
 export type TaskStatus = "todo" | "in_progress" | "in_review" | "done";
 export type TaskPriority = "low" | "medium" | "high" | "urgent";
@@ -335,7 +336,7 @@ export function ProjectKanbanBoard({
       setTasks(previousTasks);
       const errorText =
         err instanceof Error
-          ? err.message
+          ? formatTaskStatusError(err.message)
           : "Ocurrió un error al actualizar el estado de la tarea.";
       setErrorMessage(errorText);
       onError?.(errorText);
