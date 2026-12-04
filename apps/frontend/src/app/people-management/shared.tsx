@@ -24,7 +24,7 @@ export function memberInitials(firstNames: string, lastNames: string): string {
   return (firstInitial + lastInitial).toLocaleUpperCase("es") || "?";
 }
 
-const memberAvatarSizes = {
+const MEMBER_AVATAR_SIZES = {
   sm: "size-12 text-base",
   md: "size-[50px] text-base",
   lg: "mx-auto size-44 text-5xl",
@@ -37,12 +37,12 @@ export function MemberInitialsAvatar({
 }: {
   firstNames: string;
   lastNames: string;
-  size: keyof typeof memberAvatarSizes;
+  size: keyof typeof MEMBER_AVATAR_SIZES;
 }) {
   return (
     <span
       aria-hidden="true"
-      className={`flex shrink-0 items-center justify-center rounded-full border border-white/10 bg-[#212330] font-bold text-white ${memberAvatarSizes[size]}`}
+      className={`flex shrink-0 items-center justify-center rounded-full border border-white/10 bg-[#212330] font-bold text-white ${MEMBER_AVATAR_SIZES[size]}`}
     >
       {memberInitials(firstNames, lastNames)}
     </span>

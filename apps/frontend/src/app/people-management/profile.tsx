@@ -7,7 +7,16 @@ import {
   canViewInternalMemberProfileFields,
   formatProfileDate,
 } from "../member-profile-client";
-import { dangerButton, memberName, displayCycle, messageFrom, displayRole, StatusPill, Feedback, MemberInitialsAvatar } from "./shared";
+import {
+  dangerButton,
+  memberName,
+  displayCycle,
+  messageFrom,
+  displayRole,
+  StatusPill,
+  Feedback,
+  MemberInitialsAvatar,
+} from "./shared";
 import { ExactNameAction } from "./areas";
 import { MemberForm } from "./member-form";
 

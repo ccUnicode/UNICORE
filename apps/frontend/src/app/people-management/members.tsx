@@ -3,7 +3,15 @@
 import { useMemo, useState } from "react";
 import { filterAndSortMembers, type MemberDirectoryFilters } from "../people-management-utils";
 import type { ManagedArea, ManagedMember, ManagedProject } from "../people-management.types";
-import { fieldClass, memberName, displayCycle, StatusPill, PageHeading, SearchField, MemberInitialsAvatar } from "./shared";
+import {
+  fieldClass,
+  memberName,
+  displayCycle,
+  StatusPill,
+  PageHeading,
+  SearchField,
+  MemberInitialsAvatar,
+} from "./shared";
 import { uniqueDisplayValues } from "../text-normalization";
 
 const emptyFilters: MemberDirectoryFilters = {
