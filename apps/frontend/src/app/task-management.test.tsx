@@ -53,7 +53,7 @@ describe("TaskManagement collaboration flow", () => {
 
   it("loads collaboration, posts a comment, and refreshes history after a status change", async () => {
     const [
-      { cleanup, fireEvent, render, waitFor, within },
+      { act, cleanup, fireEvent, render, waitFor, within },
       { default: TaskManagement },
     ] = await Promise.all([
       import("@testing-library/react"),
@@ -92,6 +92,13 @@ describe("TaskManagement collaboration flow", () => {
       assignees: [],
       createdAt: "2026-08-03T10:00:00.000Z",
     };
+    const otherTask: Task = {
+      ...baseTask,
+      id: 11,
+      title: "Actualizar el directorio",
+      description: "Detalle de la segunda tarea",
+    };
+    let pendingTransition: Promise<Response> | undefined;
     let detail: Task = {
       ...baseTask,
       comments: [
@@ -135,8 +142,8 @@ describe("TaskManagement collaboration flow", () => {
       }
       if (requestUrl.pathname === "/tasks" && method === "GET") {
         return jsonResponse({
-          data: [{ ...baseTask, status: detail.status }],
-          meta: { total: 1, page: 1, limit: 10, lastPage: 1 },
+          data: [{ ...baseTask, status: detail.status }, otherTask],
+          meta: { total: 2, page: 1, limit: 10, lastPage: 1 },
         });
       }
       if (requestUrl.pathname === "/tasks/10/comments" && method === "POST") {
@@ -153,6 +160,7 @@ describe("TaskManagement collaboration flow", () => {
         );
       }
       if (requestUrl.pathname === "/tasks/10/status" && method === "PATCH") {
+        if (pendingTransition) return pendingTransition;
         if (detail.status === "in_review") {
           return jsonResponse(
             { message: "Cannot transition task from todo to done" },
@@ -179,6 +187,9 @@ describe("TaskManagement collaboration flow", () => {
       }
       if (requestUrl.pathname === "/tasks/10") {
         return jsonResponse(detail);
+      }
+      if (requestUrl.pathname === "/tasks/11") {
+        return jsonResponse(otherTask);
       }
 
       return jsonResponse({ message: "Unexpected request" }, 500);
@@ -270,11 +281,35 @@ describe("TaskManagement collaboration flow", () => {
       );
 
       fireEvent.click(await view.findByRole("button", { name: "Completada" }));
-      await view.findByText(
+      const transitionError =
         "No se puede pasar la tarea de «Por hacer» a «Completada». " +
-          "El orden es Por hacer → En progreso → En revisión → Completada, " +
-          "y solo se puede avanzar o retroceder un paso.",
+        "El orden es Por hacer → En progreso → En revisión → Completada, " +
+        "y solo se puede avanzar o retroceder un paso.";
+      await view.findByText(transitionError);
+
+      const { promise, resolve } = Promise.withResolvers<Response>();
+      pendingTransition = promise;
+      const patchCount = calls.filter(({ method }) => method === "PATCH").length;
+      fireEvent.click(view.getByRole("button", { name: "Completada" }));
+      assert.equal(
+        calls.filter(({ method }) => method === "PATCH").length,
+        patchCount + 1,
       );
+
+      fireEvent.click(view.getByRole("button", { name: /Volver a la lista/ }));
+      fireEvent.click(
+        await view.findByRole("button", { name: otherTask.title }),
+      );
+      await view.findByText(otherTask.description ?? "");
+      await act(async () => {
+        resolve(
+          jsonResponse(
+            { message: "Cannot transition task from todo to done" },
+            400,
+          ),
+        );
+      });
+      assert.equal(view.queryByText(transitionError), null);
     } finally {
       cleanup();
     }

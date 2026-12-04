@@ -356,7 +356,7 @@ export default function TaskManagement({
   const [tasksLoading, setTasksLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const taskViewVersion = useRef(0);
+  const statusTransitionVersion = useRef(0);
   const [commentDrafts, setCommentDrafts] = useState<Record<number, string>>(
     {},
   );
@@ -576,14 +576,16 @@ export default function TaskManagement({
     setPage(1);
   }, [selectedProjectId, statusFilter, priorityFilter, debouncedSearch]);
 
-  const loadTasks = useCallback(async () => {
+  const loadTasks = useCallback(async (isCurrent?: () => boolean) => {
     if (selectedProjectId === null) {
       setTasks([]);
       setMeta(null);
       return;
     }
-    setTasksLoading(true);
-    setError("");
+    if (!isCurrent) {
+      setTasksLoading(true);
+      setError("");
+    }
     try {
       let path = `/tasks?projectId=${selectedProjectId}&page=${page}&limit=10`;
       if (statusFilter) path += `&status=${statusFilter}`;
@@ -597,16 +599,18 @@ export default function TaskManagement({
         accessToken,
         path,
       );
+      if (isCurrent && !isCurrent()) return;
       setTasks(payload.data);
       setMeta(payload.meta);
     } catch (currentError) {
+      if (isCurrent && !isCurrent()) return;
       setError(
         currentError instanceof Error
           ? currentError.message
           : "No se pudieron cargar las tareas",
       );
     } finally {
-      setTasksLoading(false);
+      if (!isCurrent) setTasksLoading(false);
     }
   }, [
     selectedProjectId,
@@ -705,7 +709,9 @@ export default function TaskManagement({
   const handleTransition = async (nextStatus: TaskStatus) => {
     if (!taskDetail || nextStatus === taskDetail.status) return;
     const taskId = taskDetail.id;
-    const viewVersion = taskViewVersion.current;
+    const transitionVersion = ++statusTransitionVersion.current;
+    const isCurrent = () =>
+      statusTransitionVersion.current === transitionVersion;
     setLoading(true);
     setError("");
     setNotice("");
@@ -719,29 +725,31 @@ export default function TaskManagement({
           body: JSON.stringify({ status: nextStatus }),
         },
       );
-      if (taskViewVersion.current === viewVersion) {
-        setNotice(
-          `Estado de «${taskDetail.title}» cambiado a: ${TASK_STATUS_LABELS[nextStatus]}`,
-        );
-      }
+      if (!isCurrent()) return;
+      setNotice(
+        `Estado de «${taskDetail.title}» cambiado a: ${TASK_STATUS_LABELS[nextStatus]}`,
+      );
       // Refresh list & detail
-      await loadTasks();
+      await loadTasks(isCurrent);
+      if (!isCurrent()) return;
       const detail = await requestJson<Task>(
         apiUrl,
         accessToken,
         `/tasks/${taskId}`,
       );
+      if (!isCurrent()) return;
       setTaskDetail((current) =>
         current?.id === detail.id ? detail : current,
       );
     } catch (currentError) {
+      if (!isCurrent()) return;
       setError(
         currentError instanceof Error
           ? formatTaskStatusError(currentError.message)
           : "Error al cambiar el estado de la tarea",
       );
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   };
 
@@ -1043,7 +1051,7 @@ export default function TaskManagement({
                           <button
                             type="button"
                             onClick={() => {
-                              taskViewVersion.current += 1;
+                              statusTransitionVersion.current += 1;
                               setNotice("");
                               setSelectedTaskId(task.id);
                             }}
@@ -1371,7 +1379,9 @@ export default function TaskManagement({
         <button
           type="button"
           onClick={() => {
-            taskViewVersion.current += 1;
+            statusTransitionVersion.current += 1;
+            setLoading(false);
+            setError("");
             setNotice("");
             setSelectedTaskId(null);
             setTaskDetail(null);

@@ -219,6 +219,13 @@ describe("ProjectKanban unit helpers and permissions", () => {
 });
 
 describe("ProjectKanban UI and ProjectDetail Tab integration", () => {
+  const representativeMember: Member = {
+    id: 100,
+    firstNames: "Líder",
+    lastNames: "UNICORE",
+    major: "Sistemas",
+    role: "miembro",
+  };
   let dom: JSDOM;
   const originalFetch = globalThis.fetch;
 
@@ -950,14 +957,6 @@ describe("ProjectKanban UI and ProjectDetail Tab integration", () => {
       "@testing-library/react"
     );
 
-    const representativeMember: Member = {
-      id: 100,
-      firstNames: "Líder",
-      lastNames: "UNICORE",
-      major: "Sistemas",
-      role: "miembro",
-    };
-
     globalThis.fetch = async () => {
       return new Response(
         JSON.stringify({ message: "No se pudo conectar con el servidor" }),
@@ -1001,13 +1000,6 @@ describe("ProjectKanban UI and ProjectDetail Tab integration", () => {
 
   it("explains a rejected status transition in Spanish", async () => {
     const { render, fireEvent } = await import("@testing-library/react");
-    const representativeMember: Member = {
-      id: 100,
-      firstNames: "Ana",
-      lastNames: "Torres",
-      major: "Sistemas",
-      role: "miembro",
-    };
 
     globalThis.fetch = async () =>
       new Response(
