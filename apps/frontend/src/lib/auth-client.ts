@@ -5,6 +5,8 @@ export const AUTH_TOKEN_STORAGE_KEY = "unicore.auth.v1.accessToken";
 export const READ_ONLY_STORAGE_KEY = "unicore.auth.v1.readOnly";
 export const REQUEST_TIMEOUT_MS = 15000;
 
+const REQUEST_DEADLINE_SIGNALS = new WeakSet<AbortSignal>();
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -19,8 +21,25 @@ export class ApiError extends Error {
 export async function getJson<T>(
   path: string,
   accessToken: string,
+  init?: RequestInit,
 ): Promise<T> {
-  return authorizedJson<T>(path, accessToken);
+  return authorizedJson<T>(path, accessToken, init);
+}
+
+export function createRequestDeadline(timeoutMs = REQUEST_TIMEOUT_MS) {
+  const controller = new AbortController();
+  REQUEST_DEADLINE_SIGNALS.add(controller.signal);
+  const timer = setTimeout(() => {
+    controller.abort(
+      new ApiError(
+        "El servidor no respondió a tiempo. Revisa tu conexión e inténtalo de nuevo.",
+        0,
+        "TIMEOUT",
+      ),
+    );
+  }, timeoutMs);
+
+  return { signal: controller.signal, clear: () => clearTimeout(timer) };
 }
 
 export async function authorizedJson<T>(
@@ -77,27 +96,24 @@ async function requestJson<T>(
   timeoutMs: number,
   allowNoContent = false,
 ): Promise<T> {
-  const controller = new AbortController();
-  const signal = init.signal
-    ? AbortSignal.any([init.signal, controller.signal])
-    : controller.signal;
-  signal.throwIfAborted();
+  init.signal?.throwIfAborted();
+  const deadline =
+    init.signal && REQUEST_DEADLINE_SIGNALS.has(init.signal)
+      ? { signal: init.signal, clear: undefined }
+      : createRequestDeadline(timeoutMs);
+  const signal =
+    init.signal && init.signal !== deadline.signal
+      ? AbortSignal.any([init.signal, deadline.signal])
+      : deadline.signal;
 
   let unauthorizedResponse: ApiError | undefined;
-  const timer = setTimeout(() => {
-    controller.abort(
-      unauthorizedResponse ??
-        new ApiError(
-          "El servidor no respondió a tiempo. Revisa tu conexión e inténtalo de nuevo.",
-          0,
-          "TIMEOUT",
-        ),
-    );
-  }, timeoutMs);
-
   let rejectOnAbort: () => void = () => {};
   const aborted = new Promise<never>((_, reject) => {
-    rejectOnAbort = () => reject(signal.reason);
+    rejectOnAbort = () => {
+      const expired =
+        deadline.signal.aborted && signal.reason === deadline.signal.reason;
+      reject(expired ? unauthorizedResponse ?? signal.reason : signal.reason);
+    };
     signal.addEventListener("abort", rejectOnAbort, { once: true });
   });
 
@@ -136,7 +152,7 @@ async function requestJson<T>(
   try {
     return await Promise.race([aborted, readResponse()]);
   } finally {
-    clearTimeout(timer);
+    deadline.clear?.();
     signal.removeEventListener("abort", rejectOnAbort);
   }
 }

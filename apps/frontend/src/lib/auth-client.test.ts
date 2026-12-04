@@ -12,7 +12,7 @@ import {
   PathParamsContext,
   SearchParamsContext,
 } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
-import type { Member } from "../app/dashboard/dashboard.types";
+import type { Member, PaginatedProjects } from "../app/dashboard/dashboard.types";
 import {
   ApiError,
   AUTH_TOKEN_STORAGE_KEY,
@@ -224,6 +224,10 @@ describe("API connection notices", () => {
     major: "Ingeniería",
     role: "presidencia",
   };
+  const firstProjectPage: PaginatedProjects = {
+    data: [],
+    meta: { total: 101, page: 1, limit: 100, lastPage: 2 },
+  };
 
   let dom: JSDOM;
   let aliasHook: ReturnType<typeof registerHooks>;
@@ -337,6 +341,50 @@ describe("API connection notices", () => {
     assert.equal(view.queryByText(networkMessage), null);
   });
 
+  it("times out a stalled second project page on the initial load deadline", async (context) => {
+    const { render } = await import("@testing-library/react");
+    const { default: Dashboard } = await import("../app/dashboard/page");
+    window.sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, "token");
+    const realSetTimeout = globalThis.setTimeout;
+    let deadlines = 0;
+    context.mock.method(
+      globalThis,
+      "setTimeout",
+      (callback: () => void, delay?: number) => {
+        if (delay !== REQUEST_TIMEOUT_MS) return realSetTimeout(callback, delay);
+        deadlines++;
+        return realSetTimeout(callback, 120);
+      },
+    );
+    const signals = new Map<string, AbortSignal | null | undefined>();
+    context.mock.method(
+      globalThis,
+      "fetch",
+      async (url: FetchInput, init?: RequestInit) => {
+        const { pathname, searchParams } = new URL(String(url));
+        if (pathname === "/auth/me") return Response.json(member);
+
+        const page = searchParams.get("page");
+        signals.set(page ? `${pathname}/${page}` : pathname, init?.signal);
+        if (page === "1") return Response.json(firstProjectPage);
+        if (page === "2") return new Promise<Response>(() => {});
+        return Response.json([]);
+      },
+    );
+
+    const view = render(withRouter(createElement(Dashboard)));
+    assert.equal((await view.findByRole("alert")).textContent, timeoutMessage);
+    assert.ok(view.getByRole("button", { name: "Reintentar" }));
+    assert.deepEqual(
+      [...signals.keys()].sort(),
+      ["/areas", "/members", "/projects/1", "/projects/2"],
+    );
+    const signal = signals.get("/projects/2");
+    assert.equal(signal?.aborted, true);
+    assert.ok([...signals.values()].every((value) => value === signal));
+    assert.equal(deadlines, 2); // Session restoration and initial load.
+  });
+
   const unauthorizedCases = [
     { label: "prioritizes a late 401 over an earlier parallel network error" },
     { label: "closes the session on 401 while another request is pending", pending: true },
@@ -403,7 +451,7 @@ describe("API connection notices", () => {
   }
 
   for (const code of ["TIMEOUT", "NETWORK"] as const) {
-    it(`shows the ${code} message in login and re-enables Ingresar`, async (context) => {
+    it(`shows the ${code} message and resubmits login on retry`, async (context) => {
       const { fireEvent, render } = await import("@testing-library/react");
       const { default: Login } = await import("../app/login/login");
       const response = deferred<Response>();
@@ -416,7 +464,19 @@ describe("API connection notices", () => {
             realSetTimeout(callback, delay === REQUEST_TIMEOUT_MS ? 10 : delay, ...args),
         );
       }
-      context.mock.method(globalThis, "fetch", () => response.promise);
+      let attempts = 0;
+      const fetchLogin = context.mock.method(
+        globalThis,
+        "fetch",
+        (url: FetchInput, init?: RequestInit) => {
+          assert.equal(new URL(String(url)).pathname, "/auth/login");
+          assert.equal(init?.method, "POST");
+          attempts++;
+          return attempts === 1
+            ? response.promise
+            : Promise.resolve(Response.json({}, { status: 401 }));
+        },
+      );
 
       const view = render(withRouter(createElement(Login)));
       fireEvent.change(view.getByLabelText("Código de estudiante"), {
@@ -432,10 +492,15 @@ describe("API connection notices", () => {
 
       const alert = await view.findByRole("alert");
       assert.ok(alert.textContent?.includes(code === "TIMEOUT" ? timeoutMessage : networkMessage));
-      assert.equal(
-        view.getByRole("button", { name: "Ingresar" }).hasAttribute("disabled"),
-        false,
-      );
+      const retry = view.getByRole("button", { name: "Reintentar" });
+      assert.equal(retry.hasAttribute("disabled"), false);
+      fireEvent.click(retry);
+      await view.findByText("El código de estudiante o la contraseña no son correctos.");
+      assert.equal(fetchLogin.mock.callCount(), 2);
+      const [first, second] = fetchLogin.mock.calls;
+      assert.equal(second.arguments[0], first.arguments[0]);
+      assert.equal(second.arguments[1]?.body, first.arguments[1]?.body);
+      assert.ok(view.getByRole("button", { name: "Ingresar" }));
     });
   }
 });

@@ -82,7 +82,10 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [loginError, setLoginError] = useState("");
+  const [loginError, setLoginError] = useState<{
+    message: string;
+    canRetry: boolean;
+  } | null>(null);
 
   useEffect(() => {
     const storedToken = window.sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
@@ -93,7 +96,7 @@ export default function Login() {
 
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setLoginError("");
+    setLoginError(null);
 
     const normalizedStudentCode = studentCode.trim();
     const validationError = validateLoginCredentials(
@@ -101,7 +104,7 @@ export default function Login() {
       password,
     );
     if (validationError) {
-      setLoginError(validationError);
+      setLoginError({ message: validationError, canRetry: false });
       return;
     }
 
@@ -118,13 +121,16 @@ export default function Login() {
       );
       router.replace("/dashboard");
     } catch (currentError) {
-      setLoginError(
+      const canRetry =
         currentError instanceof ApiError &&
-          currentError.status === 0 &&
-          (currentError.code === "TIMEOUT" || currentError.code === "NETWORK")
+        currentError.status === 0 &&
+        (currentError.code === "TIMEOUT" || currentError.code === "NETWORK");
+      setLoginError({
+        message: canRetry
           ? currentError.message
           : getLoginErrorMessage(currentError),
-      );
+        canRetry,
+      });
       setSubmitting(false);
     }
   };
@@ -169,7 +175,7 @@ export default function Login() {
             </header>
 
             <form className="mt-10 space-y-6" onSubmit={submit} noValidate>
-              {loginError && <LoginErrorNotice message={loginError} />}
+              {loginError && <LoginErrorNotice message={loginError.message} />}
 
               <label className="block">
                 <span className="text-[13px] font-semibold text-white/75">
@@ -180,7 +186,7 @@ export default function Login() {
                   value={studentCode}
                   onChange={(event) => {
                     setStudentCode(event.target.value);
-                    if (loginError) setLoginError("");
+                    if (loginError) setLoginError(null);
                   }}
                   required
                   maxLength={20}
@@ -204,7 +210,7 @@ export default function Login() {
                     value={password}
                     onChange={(event) => {
                       setPassword(event.target.value);
-                      if (loginError) setLoginError("");
+                      if (loginError) setLoginError(null);
                     }}
                     required
                     minLength={12}
@@ -233,7 +239,11 @@ export default function Login() {
                 disabled={submitting}
                 className="flex h-[54px] w-full items-center justify-center rounded-lg border border-[#6282d7] bg-[#4067c9] text-sm font-semibold text-white transition-colors hover:border-[#7898ef] hover:bg-[#5278d5] active:bg-[#385db9] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7898ef] focus-visible:ring-offset-2 focus-visible:ring-offset-[#060610] disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {submitting ? "Ingresando…" : "Ingresar"}
+                {submitting
+                  ? "Ingresando…"
+                  : loginError?.canRetry
+                    ? "Reintentar"
+                    : "Ingresar"}
               </button>
             </form>
           </div>

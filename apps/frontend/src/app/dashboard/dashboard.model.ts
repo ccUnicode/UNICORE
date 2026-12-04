@@ -55,10 +55,14 @@ function normalizeProjectList(
   return Array.isArray(payload) ? payload : payload.data;
 }
 
-export async function getAllProjects(accessToken: string): Promise<Project[]> {
+export async function getAllProjects(
+  accessToken: string,
+  signal?: AbortSignal,
+): Promise<Project[]> {
   const firstPage = await getJson<PaginatedProjects | Project[]>(
     "/projects?page=1&limit=100",
     accessToken,
+    { signal },
   );
 
   if (Array.isArray(firstPage)) return firstPage;
@@ -68,6 +72,7 @@ export async function getAllProjects(accessToken: string): Promise<Project[]> {
     const payload = await getJson<PaginatedProjects | Project[]>(
       `/projects?page=${page}&limit=100`,
       accessToken,
+      { signal },
     );
     projects.push(...normalizeProjectList(payload));
   }

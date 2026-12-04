@@ -7,6 +7,7 @@ import {
   API_URL,
   AUTH_TOKEN_STORAGE_KEY,
   READ_ONLY_STORAGE_KEY,
+  createRequestDeadline,
   getJson,
 } from "@/lib/auth-client";
 import {
@@ -191,6 +192,8 @@ function DashboardContent() {
     }
 
     async function loadData() {
+      const deadline = createRequestDeadline();
+      const { signal } = deadline;
       setLoadState("loading");
       setError("");
       const isMember = authenticatedRole === "miembro";
@@ -198,13 +201,17 @@ function DashboardContent() {
         isMember
           ? Promise.resolve([])
           : closeSessionOnUnauthorized(
-              getJson<Area[]>(getAreasPath(authenticatedRole), token),
+              getJson<Area[]>(getAreasPath(authenticatedRole), token, {
+                signal,
+              }),
             ),
         isMember
           ? Promise.resolve([])
-          : closeSessionOnUnauthorized(getJson<Member[]>("/members", token)),
-        closeSessionOnUnauthorized(getAllProjects(token)),
-      ]);
+          : closeSessionOnUnauthorized(
+              getJson<Member[]>("/members", token, { signal }),
+            ),
+        closeSessionOnUnauthorized(getAllProjects(token, signal)),
+      ]).finally(deadline.clear);
       if (!isCurrent()) return;
 
       const [loadedAreas, loadedMembers, loadedProjects] = results;
