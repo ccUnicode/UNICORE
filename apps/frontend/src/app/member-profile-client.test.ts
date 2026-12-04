@@ -1,11 +1,34 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import * as nodeModule from "node:module";
+import test, { afterEach, beforeEach, describe, it } from "node:test";
+import { JSDOM } from "jsdom";
+import { createElement } from "react";
 import { ApiError } from "../lib/auth-client";
 import {
   MEMBER_PROFILE_MESSAGES,
   loadMemberProfile,
   normalizeMemberProfile,
 } from "./member-profile-client";
+import type { ManagedMember } from "./people-management.types";
+import {
+  MemberPasswordForm,
+  validateMemberPassword,
+} from "./people-management/member-password-form";
+
+type ResolveAuthClient = (
+  specifier: string,
+  context: object,
+) => { url: string };
+
+const { registerHooks } = nodeModule as typeof nodeModule & {
+  registerHooks(hooks: {
+    resolve: (
+      specifier: string,
+      context: object,
+      nextResolve: ResolveAuthClient,
+    ) => { url: string };
+  }): { deregister: () => void };
+};
 
 const rawMember = {
   id: 7,
@@ -148,4 +171,192 @@ test("normalization accepts a member response without internal fields", () => {
   assert.equal(member.firstNames, "Ana");
   assert.equal(member.studentCode, undefined);
   assert.deepEqual(member.skills, []);
+});
+
+describe("validateMemberPassword", () => {
+  it("enforces the inclusive length bounds", () => {
+    assert.equal(
+      validateMemberPassword("a".repeat(11), "a".repeat(11)),
+      "La contraseña debe tener al menos 12 caracteres.",
+    );
+    assert.equal(validateMemberPassword("a".repeat(12), "a".repeat(12)), null);
+    assert.equal(validateMemberPassword("a".repeat(128), "a".repeat(128)), null);
+    assert.equal(
+      validateMemberPassword("a".repeat(129), "a".repeat(129)),
+      "La contraseña no puede superar los 128 caracteres.",
+    );
+  });
+
+  it("compares passwords without trimming spaces", () => {
+    const password = " clave segura ";
+
+    assert.equal(validateMemberPassword(password, password), null);
+    assert.equal(
+      validateMemberPassword(password, password.trim()),
+      "Las contraseñas no coinciden.",
+    );
+  });
+});
+
+describe("Password assignment in the member profile", () => {
+  const member: ManagedMember = {
+    id: 7,
+    firstNames: "Daniela",
+    lastNames: "Ríos",
+    major: "Ingeniería de Software",
+    role: "miembro",
+  };
+  const password = " clave segura ";
+  const accessToken = "test-token";
+  let dom: JSDOM;
+  let testing: typeof import("@testing-library/react");
+
+  beforeEach(async () => {
+    dom = new JSDOM("<!doctype html><html><body></body></html>", {
+      url: "http://localhost",
+    });
+    Object.defineProperties(globalThis, {
+      window: { configurable: true, value: dom.window },
+      document: { configurable: true, value: dom.window.document },
+      navigator: { configurable: true, value: dom.window.navigator },
+    });
+    testing = await import("@testing-library/react");
+  });
+
+  afterEach(() => {
+    testing?.cleanup();
+    dom.window.close();
+  });
+
+  function fillForm(view: ReturnType<typeof testing.render>, confirmation: string) {
+    testing.fireEvent.change(view.getByLabelText("Nueva contraseña"), {
+      target: { value: password },
+    });
+    testing.fireEvent.change(view.getByLabelText("Confirmar contraseña"), {
+      target: { value: confirmation },
+    });
+    testing.fireEvent.click(view.getByRole("button", { name: "Guardar" }));
+  }
+
+  it("shows a mismatch and sends no request", (t) => {
+    const fetch = t.mock.method(globalThis, "fetch", async () => new Response());
+    const view = testing.render(
+      createElement(MemberPasswordForm, {
+        member,
+        accessToken,
+        onClose: t.mock.fn(),
+        onSaved: t.mock.fn(),
+      }),
+    );
+
+    fillForm(view, "otra contraseña");
+
+    assert.equal(fetch.mock.callCount(), 0);
+    assert.equal(view.getByRole("alert").textContent, "Las contraseñas no coinciden.");
+  });
+
+  it("sends the original password once and clears both fields after saving", async (t) => {
+    const { promise, resolve } = Promise.withResolvers<Response>();
+    const fetch = t.mock.method(globalThis, "fetch", () => promise);
+    const onSaved = t.mock.fn();
+    const view = testing.render(
+      createElement(MemberPasswordForm, {
+        member,
+        accessToken,
+        onClose: t.mock.fn(),
+        onSaved,
+      }),
+    );
+    assert.ok(view.getByRole("dialog", { name: "Asignar contraseña a Daniela Ríos" }));
+    assert.ok(view.getByText("Entre 12 y 128 caracteres."));
+    const fields = [
+      view.getByLabelText("Nueva contraseña") as HTMLInputElement,
+      view.getByLabelText("Confirmar contraseña") as HTMLInputElement,
+    ];
+    for (const field of fields) {
+      assert.equal(field.type, "password");
+      assert.equal(field.autocomplete, "new-password");
+    }
+
+    fillForm(view, password);
+
+    const savingButton = view.getByRole("button", {
+      name: "Guardando…",
+    }) as HTMLButtonElement;
+    assert.equal(savingButton.disabled, true);
+    assert.equal(onSaved.mock.callCount(), 0);
+    assert.equal(fetch.mock.callCount(), 1);
+    const [url, init] = fetch.mock.calls[0].arguments;
+    assert.equal(new URL(String(url)).pathname, "/auth/members/7/password");
+    assert.equal(init?.method, "PUT");
+    assert.equal(init?.body, JSON.stringify({ password }));
+
+    await testing.act(async () => resolve(new Response(null, { status: 204 })));
+
+    assert.equal(onSaved.mock.callCount(), 1);
+    assert.deepEqual(fields.map((field) => field.value), ["", ""]);
+  });
+
+  it("keeps the form open and reports a rejected request", async (t) => {
+    t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 400 }));
+    const onSaved = t.mock.fn();
+    const onClose = t.mock.fn();
+    const view = testing.render(
+      createElement(MemberPasswordForm, { member, accessToken, onClose, onSaved }),
+    );
+
+    fillForm(view, password);
+
+    const error = await view.findByRole("alert");
+    assert.equal(error.textContent, "Revisa los datos ingresados e inténtalo nuevamente.");
+    assert.ok(view.getByRole("dialog"));
+    assert.equal(onSaved.mock.callCount(), 0);
+    assert.equal(onClose.mock.callCount(), 0);
+  });
+
+  for (const currentRole of ["presidencia", "directiva_de_area", "miembro"]) {
+    it(`shows the password action only to Presidencia when the role is ${currentRole}`, async (t) => {
+      // The CommonJS tests run outside Next.js and need its auth-client alias.
+      const hooks = registerHooks({
+        resolve(specifier, context, nextResolve) {
+          return nextResolve(
+            specifier === "@/lib/auth-client"
+              ? require.resolve("../lib/auth-client")
+              : specifier,
+            context,
+          );
+        },
+      });
+      const { MemberProfileManagementView } = await import("./people-management/profile")
+        .finally(() => hooks.deregister());
+      const onChanged = t.mock.fn(async () => {});
+      const view = testing.render(
+        createElement(MemberProfileManagementView, {
+          member,
+          areas: [],
+          projects: [],
+          accessToken,
+          currentRole,
+          onBack: t.mock.fn(),
+          onChanged,
+        }),
+      );
+
+      const action = view.queryByRole("button", { name: "Asignar contraseña" });
+      if (currentRole !== "presidencia") {
+        assert.equal(action, null);
+        return;
+      }
+
+      assert.ok(action);
+      t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 204 }));
+      testing.fireEvent.click(action);
+      fillForm(view, password);
+
+      const notice = await view.findByRole("status");
+      assert.equal(notice.textContent, "Contraseña asignada a Daniela Ríos.");
+      assert.equal(view.queryByRole("dialog"), null);
+      assert.equal(onChanged.mock.callCount(), 0);
+    });
+  }
 });

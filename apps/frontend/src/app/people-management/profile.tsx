@@ -19,6 +19,7 @@ import {
 } from "./shared";
 import { ExactNameAction } from "./areas";
 import { MemberForm } from "./member-form";
+import { MemberPasswordForm } from "./member-password-form";
 
 import { MembershipForm } from "./membership-form";
 
@@ -40,6 +41,8 @@ export function MemberProfileManagementView({
   onChanged: () => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
+  const [assigningPassword, setAssigningPassword] = useState(false);
+  const [passwordNotice, setPasswordNotice] = useState("");
   const [deactivating, setDeactivating] = useState(false);
   const [reactivating, setReactivating] = useState(false);
   const [membership, setMembership] = useState<
@@ -83,6 +86,11 @@ export function MemberProfileManagementView({
       {error && (
         <div className="mb-6">
           <Feedback>{error}</Feedback>
+        </div>
+      )}
+      {canEdit && passwordNotice && (
+        <div className="mb-6" role="status">
+          <Feedback tone="success">{passwordNotice}</Feedback>
         </div>
       )}
       <div className="grid gap-16 xl:grid-cols-[360px_minmax(0,1fr)] 2xl:grid-cols-[439px_minmax(0,1fr)]">
@@ -144,6 +152,18 @@ export function MemberProfileManagementView({
               onClick={() => setEditing(true)}
             >
               Editar perfil
+            </button>
+          )}
+          {canEdit && (
+            <button
+              type="button"
+              className="mt-7 w-full text-center text-xs text-white/45 hover:text-white"
+              onClick={() => {
+                setPasswordNotice("");
+                setAssigningPassword(true);
+              }}
+            >
+              Asignar contraseña
             </button>
           )}
           {canDeactivate && member.availabilityStatus !== "disabled" && (
@@ -307,6 +327,17 @@ export function MemberProfileManagementView({
           onSaved={async () => {
             setEditing(false);
             await onChanged();
+          }}
+        />
+      )}
+      {canEdit && assigningPassword && (
+        <MemberPasswordForm
+          member={member}
+          accessToken={accessToken}
+          onClose={() => setAssigningPassword(false)}
+          onSaved={() => {
+            setAssigningPassword(false);
+            setPasswordNotice(`Contraseña asignada a ${memberName(member)}.`);
           }}
         />
       )}
