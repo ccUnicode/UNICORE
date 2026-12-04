@@ -21,7 +21,7 @@
 						],
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"bootstrapSecret\": \"{{bootstrapSecret}}\",\n  \"password\": \"PasswordSeguro123!\",\n  \"member\": {\n    \"institution\": \"UNI\",\n    \"studentCode\": \"20260000\",\n    \"firstNames\": \"Admin\",\n    \"lastNames\": \"Presidencia\",\n    \"major\": \"Ingeniería de Sistemas\",\n    \"birthDate\": \"2000-01-01\",\n    \"role\": \"presidencia\",\n    \"skills\": [\"gestión\"]\n  }\n}"
+							"raw": "{\n  \"bootstrapSecret\": \"{{bootstrapSecret}}\",\n  \"password\": \"PasswordSeguro123!\",\n  \"member\": {\n    \"institution\": \"UNI\",\n    \"studentCode\": \"20260000A\",\n    \"firstNames\": \"Admin\",\n    \"lastNames\": \"Presidencia\",\n    \"major\": \"Ingeniería de Sistemas\",\n    \"birthDate\": \"2000-01-01\",\n    \"role\": \"presidencia\",\n    \"skills\": [\"gestión\"]\n  }\n}"
 						},
 						"url": {
 							"raw": "{{baseUrl}}/auth/bootstrap",
@@ -42,7 +42,7 @@
 						],
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"studentCode\": \"20260000\",\n  \"password\": \"PasswordSeguro123!\"\n}"
+							"raw": "{\n  \"studentCode\": \"20260000A\",\n  \"password\": \"PasswordSeguro123!\"\n}"
 						},
 						"url": {
 							"raw": "{{baseUrl}}/auth/login",

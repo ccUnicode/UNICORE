@@ -1,4 +1,8 @@
 import { ApiError } from "../../lib/auth-client";
+import {
+  UNI_STUDENT_CODE_ERROR,
+  UNI_STUDENT_CODE_PATTERN,
+} from "../../lib/uni-student-code";
 
 export function validateLoginCredentials(
   studentCode: string,
@@ -6,6 +10,9 @@ export function validateLoginCredentials(
 ): string | null {
   if (!studentCode) {
     return "Ingresa tu código de estudiante.";
+  }
+  if (!UNI_STUDENT_CODE_PATTERN.test(studentCode)) {
+    return UNI_STUDENT_CODE_ERROR;
   }
   if (!password) {
     return "Ingresa tu contraseña.";

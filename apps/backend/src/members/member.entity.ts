@@ -28,6 +28,10 @@ export interface DisabledAccessSnapshot {
   'chk_members_disabled_snapshot',
   "availability_status::text <> 'disabled' OR (disabled_at IS NOT NULL AND disabled_access_snapshot IS NOT NULL)",
 )
+@Check(
+  'chk_members_uni_student_code',
+  "(institution = 'UNI' AND student_code IS NOT NULL AND student_code COLLATE \"C\" ~ '^[0-9]{8}[A-Z]$') OR (institution <> 'UNI' AND student_code IS NULL)",
+)
 @Unique(['institution', 'studentCode'])
 export class Member {
   @PrimaryGeneratedColumn()
