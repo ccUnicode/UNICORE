@@ -18,9 +18,12 @@ export function validateMemberPassword(
   password: string,
   confirmation: string,
 ): string | null {
-  const length = Array.from(password).length;
-  if (length < 12) return "La contraseña debe tener al menos 12 caracteres.";
-  if (length > 128) return "La contraseña no puede superar los 128 caracteres.";
+  if (Array.from(password).length < 12) {
+    return "La contraseña debe tener al menos 12 caracteres.";
+  }
+  if (password.length > 128) {
+    return "La contraseña no puede superar los 128 caracteres.";
+  }
   if (password !== confirmation) return "Las contraseñas no coinciden.";
   return null;
 }

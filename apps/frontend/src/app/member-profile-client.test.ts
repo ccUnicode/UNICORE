@@ -187,6 +187,22 @@ describe("validateMemberPassword", () => {
     );
   });
 
+  it("counts code points for the minimum and UTF-16 units for the maximum", () => {
+    const shortPassword = "🔑".repeat(11);
+    const loginLimit = "🔑".repeat(64);
+    const longPassword = "🔑".repeat(128);
+
+    assert.equal(
+      validateMemberPassword(shortPassword, shortPassword),
+      "La contraseña debe tener al menos 12 caracteres.",
+    );
+    assert.equal(validateMemberPassword(loginLimit, loginLimit), null);
+    assert.equal(
+      validateMemberPassword(longPassword, longPassword),
+      "La contraseña no puede superar los 128 caracteres.",
+    );
+  });
+
   it("compares passwords without trimming spaces", () => {
     const password = " clave segura ";
 
