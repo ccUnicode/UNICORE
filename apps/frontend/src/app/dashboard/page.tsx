@@ -170,6 +170,26 @@ function DashboardContent() {
     const token = accessToken;
     let ignore = false;
 
+    const isCurrent = () =>
+      !ignore && window.sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY) === token;
+
+    function closeSessionOnUnauthorized<T>(request: Promise<T>): Promise<T> {
+      return request.catch((failure: unknown) => {
+        if (failure instanceof ApiError && failure.status === 401 && isCurrent()) {
+          ignore = true;
+          window.sessionStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+          setAccessToken(null);
+          setCurrentMember(null);
+          setAreas([]);
+          setMembers([]);
+          setProjects([]);
+          setLoadState("idle");
+          setAuthState("anonymous");
+        }
+        throw failure;
+      });
+    }
+
     async function loadData() {
       setLoadState("loading");
       setError("");
@@ -177,16 +197,15 @@ function DashboardContent() {
       const results = await Promise.allSettled([
         isMember
           ? Promise.resolve([])
-          : getJson<Area[]>(getAreasPath(authenticatedRole), token),
-        isMember ? Promise.resolve([]) : getJson<Member[]>("/members", token),
-        getAllProjects(token),
+          : closeSessionOnUnauthorized(
+              getJson<Area[]>(getAreasPath(authenticatedRole), token),
+            ),
+        isMember
+          ? Promise.resolve([])
+          : closeSessionOnUnauthorized(getJson<Member[]>("/members", token)),
+        closeSessionOnUnauthorized(getAllProjects(token)),
       ]);
-      if (
-        ignore ||
-        window.sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY) !== token
-      ) {
-        return;
-      }
+      if (!isCurrent()) return;
 
       const [loadedAreas, loadedMembers, loadedProjects] = results;
       if (
@@ -204,20 +223,6 @@ function DashboardContent() {
       const failures = results.flatMap((result) =>
         result.status === "rejected" ? [result.reason as unknown] : [],
       );
-      if (
-        failures.some((failure) => failure instanceof ApiError && failure.status === 401)
-      ) {
-        window.sessionStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
-        setAccessToken(null);
-        setCurrentMember(null);
-        setAreas([]);
-        setMembers([]);
-        setProjects([]);
-        setLoadState("idle");
-        setAuthState("anonymous");
-        return;
-      }
-
       const connectionFailure = failures.find((failure) =>
         failure instanceof ApiError &&
         failure.status === 0 &&

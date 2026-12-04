@@ -83,20 +83,21 @@ async function requestJson<T>(
     : controller.signal;
   signal.throwIfAborted();
 
+  let unauthorizedResponse: ApiError | undefined;
   const timer = setTimeout(() => {
     controller.abort(
-      new ApiError(
-        "El servidor no respondió a tiempo. Revisa tu conexión e inténtalo de nuevo.",
-        0,
-        "TIMEOUT",
-      ),
+      unauthorizedResponse ??
+        new ApiError(
+          "El servidor no respondió a tiempo. Revisa tu conexión e inténtalo de nuevo.",
+          0,
+          "TIMEOUT",
+        ),
     );
   }, timeoutMs);
 
-  let unauthorizedResponse: ApiError | undefined;
   let rejectOnAbort: () => void = () => {};
   const aborted = new Promise<never>((_, reject) => {
-    rejectOnAbort = () => reject(unauthorizedResponse ?? signal.reason);
+    rejectOnAbort = () => reject(signal.reason);
     signal.addEventListener("abort", rejectOnAbort, { once: true });
   });
 

@@ -24,19 +24,6 @@ import {
 type FetchInput = Parameters<typeof fetch>[0];
 type Payload = { ok: boolean };
 
-const payload: Payload = { ok: true };
-const clients = {
-  authorizedJson: (timeoutMs?: number) =>
-    authorizedJson<Payload>("/test", "token", {}, timeoutMs),
-  postJson: (timeoutMs?: number) => postJson<Payload>("/test", payload, timeoutMs),
-};
-const member: Member = {
-  id: 1,
-  firstNames: "Ana",
-  lastNames: "Rojas",
-  major: "Ingeniería",
-  role: "presidencia",
-};
 const timeoutMessage =
   "El servidor no respondió a tiempo. Revisa tu conexión e inténtalo de nuevo.";
 const networkMessage = "No se pudo conectar con el servidor. Inténtalo de nuevo.";
@@ -65,6 +52,13 @@ function deferred<T>() {
 }
 
 describe("auth-client", () => {
+  const payload: Payload = { ok: true };
+  const clients = {
+    authorizedJson: (timeoutMs?: number) =>
+      authorizedJson<Payload>("/test", "token", {}, timeoutMs),
+    postJson: (timeoutMs?: number) => postJson<Payload>("/test", payload, timeoutMs),
+  };
+
   for (const [name, request] of Object.entries(clients)) {
     describe(name, () => {
       it("reports a timeout and aborts fetch", async (context) => {
@@ -158,30 +152,32 @@ describe("auth-client", () => {
     });
   }
 
-  it("honors caller cancellation after receiving 200 headers", async (context) => {
-    const controller = new AbortController();
-    const reason = new Error("Cancelled by caller");
-    const reading = deferred<void>();
-    context.mock.method(
-      globalThis,
-      "fetch",
-      (_url: FetchInput, init?: RequestInit) => {
-        assert.ok(init?.signal);
-        const response = stalledBody();
-        context.mock.method(response, "text", () => {
-          reading.resolve();
-          return new Promise<string>(() => {});
-        });
-        return Promise.resolve(response);
-      },
-    );
+  for (const status of [200, 401]) {
+    it(`honors caller cancellation after receiving ${status} headers`, async (context) => {
+      const controller = new AbortController();
+      const reason = new Error("Cancelled by caller");
+      const reading = deferred<void>();
+      context.mock.method(
+        globalThis,
+        "fetch",
+        (_url: FetchInput, init?: RequestInit) => {
+          assert.ok(init?.signal);
+          const response = stalledBody(status);
+          context.mock.method(response, status === 401 ? "json" : "text", () => {
+            reading.resolve();
+            return new Promise<string>(() => {});
+          });
+          return Promise.resolve(response);
+        },
+      );
 
-    const request = authorizedJson("/test", "token", { signal: controller.signal });
-    await reading.promise;
-    controller.abort(reason);
+      const request = authorizedJson("/test", "token", { signal: controller.signal });
+      await reading.promise;
+      controller.abort(reason);
 
-    await assert.rejects(request, (error) => error === reason);
-  });
+      await assert.rejects(request, (error) => error === reason);
+    });
+  }
 });
 
 const defaultRouter: AppRouterInstance = {
@@ -221,6 +217,14 @@ const { registerHooks } = nodeModule as typeof nodeModule & {
 };
 
 describe("API connection notices", () => {
+  const member: Member = {
+    id: 1,
+    firstNames: "Ana",
+    lastNames: "Rojas",
+    major: "Ingeniería",
+    role: "presidencia",
+  };
+
   let dom: JSDOM;
   let aliasHook: ReturnType<typeof registerHooks>;
 
@@ -333,16 +337,23 @@ describe("API connection notices", () => {
     assert.equal(view.queryByText(networkMessage), null);
   });
 
-  for (const replaceSession of [false, true]) {
+  const unauthorizedCases = [
+    { label: "prioritizes a late 401 over an earlier parallel network error" },
+    { label: "closes the session on 401 while another request is pending", pending: true },
+    { label: "ignores an old 401 after a new token is stored", replaceSession: true },
+  ];
+  for (const { label, pending, replaceSession } of unauthorizedCases) {
     it(
-      replaceSession
-        ? "ignores an old 401 after a new token is stored"
-        : "prioritizes a late 401 over an earlier parallel network error",
+      label,
       async (context) => {
         const { act, render, waitFor } = await import("@testing-library/react");
         const { default: Dashboard } = await import("../app/dashboard/page");
         window.sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, "token");
         const membersResponse = deferred<Response>();
+        const projectsResponse = deferred<Response>();
+        const loadProjects = context.mock.fn(() =>
+          pending ? projectsResponse.promise : Promise.resolve(Response.json([])),
+        );
         const failNetwork = context.mock.fn(() => {
           throw new TypeError("Connection closed");
         });
@@ -354,7 +365,7 @@ describe("API connection notices", () => {
             if (String(url).endsWith("/auth/me")) return Response.json(member);
             if (String(url).endsWith("/members")) return membersResponse.promise;
             if (String(url).includes("/areas?")) return failNetwork();
-            return Response.json([]);
+            return loadProjects();
           },
         );
 
@@ -363,6 +374,7 @@ describe("API connection notices", () => {
           replace,
         }));
         await waitFor(() => assert.equal(failNetwork.mock.callCount(), 1));
+        assert.equal(loadProjects.mock.callCount(), 1);
         assert.equal(view.queryByText(networkMessage), null);
         if (replaceSession) {
           window.sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, "new-token");
@@ -380,6 +392,12 @@ describe("API connection notices", () => {
           replace.mock.calls.map((call) => call.arguments),
           replaceSession ? [] : [["/login"]],
         );
+        if (pending) {
+          await act(async () => {
+            projectsResponse.resolve(Response.json([]));
+          });
+          assert.equal(replace.mock.callCount(), 1);
+        }
       },
     );
   }
