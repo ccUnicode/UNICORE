@@ -7,6 +7,7 @@ import {
   API_URL,
   AUTH_TOKEN_STORAGE_KEY,
   READ_ONLY_STORAGE_KEY,
+  createRequestDeadline,
   getJson,
 } from "@/lib/auth-client";
 import {
@@ -88,6 +89,9 @@ function DashboardContent() {
   const [ownProjectsError, setOwnProjectsError] = useState(false);
   const [loadState, setLoadState] = useState<LoadState>("idle");
   const [error, setError] = useState("");
+  const [connectionError, setConnectionError] = useState("");
+  const [sessionAttempt, setSessionAttempt] = useState(0);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [memberProfileState, setMemberProfileState] = useState<
     MemberProfileLoadResult | { status: "idle" | "loading" }
   >({ status: "idle" });
@@ -112,7 +116,12 @@ function DashboardContent() {
 
       try {
         const member = await getJson<Member>("/auth/me", storedToken);
-        if (ignore) return;
+        if (
+          ignore ||
+          window.sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY) !== storedToken
+        ) {
+          return;
+        }
         setAccessToken(storedToken);
         setCurrentMember(member);
         window.sessionStorage.setItem(
@@ -120,8 +129,21 @@ function DashboardContent() {
           String(Boolean(member.readOnly)),
         );
         setAuthState("authenticated");
-      } catch {
-        if (ignore) return;
+      } catch (currentError) {
+        if (
+          ignore ||
+          window.sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY) !== storedToken
+        ) {
+          return;
+        }
+        if (
+          currentError instanceof ApiError &&
+          currentError.status === 0 &&
+          (currentError.code === "TIMEOUT" || currentError.code === "NETWORK")
+        ) {
+          setConnectionError(currentError.message);
+          return;
+        }
         window.sessionStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
         setAuthState("anonymous");
       }
@@ -132,7 +154,7 @@ function DashboardContent() {
     return () => {
       ignore = true;
     };
-  }, []);
+  }, [sessionAttempt]);
 
   useEffect(() => {
     if (authState === "anonymous") {
@@ -149,29 +171,13 @@ function DashboardContent() {
     const token = accessToken;
     let ignore = false;
 
-    async function loadData() {
-      setLoadState("loading");
-      setError("");
-      try {
-        const isMember = authenticatedRole === "miembro";
-        const [loadedAreas, loadedMembers, loadedProjects] = await Promise.all([
-          isMember
-            ? Promise.resolve([])
-            : getJson<Area[]>(getAreasPath(authenticatedRole), token),
-          isMember ? Promise.resolve([]) : getJson<Member[]>("/members", token),
-          getAllProjects(token),
-        ]);
+    const isCurrent = () =>
+      !ignore && window.sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY) === token;
 
-        if (ignore) return;
-
-        setAreas(loadedAreas);
-        setMembers(loadedMembers);
-        setProjects(loadedProjects);
-        setLoadState("ready");
-      } catch (currentError) {
-        if (ignore) return;
-
-        if (currentError instanceof ApiError && currentError.status === 401) {
+    function closeSessionOnUnauthorized<T>(request: Promise<T>): Promise<T> {
+      return request.catch((failure: unknown) => {
+        if (failure instanceof ApiError && failure.status === 401 && isCurrent()) {
+          ignore = true;
           window.sessionStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
           setAccessToken(null);
           setCurrentMember(null);
@@ -180,12 +186,61 @@ function DashboardContent() {
           setProjects([]);
           setLoadState("idle");
           setAuthState("anonymous");
-          return;
         }
+        throw failure;
+      });
+    }
 
-        setError("No pudimos cargar toda la información. Inténtalo nuevamente.");
-        setLoadState("error");
+    async function loadData() {
+      const deadline = createRequestDeadline();
+      const { signal } = deadline;
+      setLoadState("loading");
+      setError("");
+      const isMember = authenticatedRole === "miembro";
+      const results = await Promise.allSettled([
+        isMember
+          ? Promise.resolve([])
+          : closeSessionOnUnauthorized(
+              getJson<Area[]>(getAreasPath(authenticatedRole), token, {
+                signal,
+              }),
+            ),
+        isMember
+          ? Promise.resolve([])
+          : closeSessionOnUnauthorized(
+              getJson<Member[]>("/members", token, { signal }),
+            ),
+        closeSessionOnUnauthorized(getAllProjects(token, signal)),
+      ]).finally(deadline.clear);
+      if (!isCurrent()) return;
+
+      const [loadedAreas, loadedMembers, loadedProjects] = results;
+      if (
+        loadedAreas.status === "fulfilled" &&
+        loadedMembers.status === "fulfilled" &&
+        loadedProjects.status === "fulfilled"
+      ) {
+        setAreas(loadedAreas.value);
+        setMembers(loadedMembers.value);
+        setProjects(loadedProjects.value);
+        setLoadState("ready");
+        return;
       }
+
+      const failures = results.flatMap((result) =>
+        result.status === "rejected" ? [result.reason as unknown] : [],
+      );
+      const connectionFailure = failures.find((failure) =>
+        failure instanceof ApiError &&
+        failure.status === 0 &&
+        (failure.code === "TIMEOUT" || failure.code === "NETWORK"),
+      );
+      if (connectionFailure instanceof ApiError) {
+        setConnectionError(connectionFailure.message);
+      } else {
+        setError("No pudimos cargar toda la información. Inténtalo nuevamente.");
+      }
+      setLoadState("error");
     }
 
     loadData();
@@ -193,7 +248,7 @@ function DashboardContent() {
     return () => {
       ignore = true;
     };
-  }, [accessToken, authState, currentMemberRole]);
+  }, [accessToken, authState, currentMemberRole, loadAttempt]);
 
   useEffect(() => {
     if (
@@ -387,6 +442,23 @@ function DashboardContent() {
   const availableMembers = members.filter(
     (member) => member.availabilityStatus === "available",
   ).length;
+
+  if (connectionError) {
+    return (
+      <SessionLoadingView
+        error={connectionError}
+        onRetry={() => {
+          setConnectionError("");
+          if (authState === "authenticated") {
+            setLoadState("loading");
+            setLoadAttempt((attempt) => attempt + 1);
+          } else {
+            setSessionAttempt((attempt) => attempt + 1);
+          }
+        }}
+      />
+    );
+  }
 
   if (authState !== "authenticated" || !currentMember || !accessToken) {
     return <SessionLoadingView />;
