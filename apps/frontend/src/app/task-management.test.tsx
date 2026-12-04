@@ -315,84 +315,81 @@ describe("TaskManagement collaboration flow", () => {
     }
   });
 
-  for (const refreshList of [false, true]) {
-    it(
-      refreshList
-        ? "preserves a newer list query when a pending status change resolves"
-        : "updates the list row without a notice when a pending status change resolves",
-      async () => {
-        const { act, cleanup, fireEvent, render, within } = await import(
-          "@testing-library/react"
-        );
-        const { default: TaskManagement } = await import("./task-management");
-        const { promise, resolve } = Promise.withResolvers<Response>();
-        const updatedTask: Task = { ...baseTask, status: "in_review" };
-        const refreshedTask: Task = { ...baseTask, status: "done" };
-        let patchStarted = false;
-
-        globalThis.fetch = async (input, init) => {
-          const url = new URL(String(input));
-          if (url.pathname === "/projects/1") return jsonResponse(project);
-          if (url.pathname === "/tasks/10") return jsonResponse(baseTask);
-          if (url.pathname === "/tasks/10/status" && init?.method === "PATCH") {
-            patchStarted = true;
-            return promise;
-          }
-          if (url.pathname === "/tasks") {
-            return jsonResponse({
-              data: [url.searchParams.has("priority") ? refreshedTask : baseTask],
-              meta: { total: 1, page: 1, limit: 10, lastPage: 1 },
-            });
-          }
-          return jsonResponse({ message: "Unexpected request" }, 500);
-        };
-
-        const view = render(
-          <TaskManagement
-            projects={[project]}
-            accessToken="mock-token"
-            apiUrl="http://api.test"
-            currentMember={member}
-          />,
-        );
-        const row = () =>
-          within(view.getByRole("row", { name: /Implementar colaboración/ }));
-
-        try {
-          fireEvent.click(
-            await view.findByRole("button", { name: baseTask.title }),
-          );
-          fireEvent.click(
-            await view.findByRole("button", { name: "En revisión" }),
-          );
-          assert.equal(patchStarted, true);
-          fireEvent.click(view.getByRole("button", { name: /Volver a la lista/ }));
-          row().getByText("En progreso");
-
-          if (refreshList) {
-            const priority = view.getByRole("option", { name: "Alta (3)" })
-              .parentElement;
-            assert.ok(priority);
-            fireEvent.change(priority, { target: { value: "high" } });
-            await view.findByRole("row", {
-              name: /Implementar colaboración.*Completada/,
-            });
-          }
-
-          await act(async () => {
-            resolve(jsonResponse(updatedTask));
-          });
-          row().getByText(refreshList ? "Completada" : "En revisión");
-          assert.equal(
-            view.queryByText(/Estado de «Implementar colaboración»/),
-            null,
-          );
-        } finally {
-          cleanup();
-        }
-      },
+  it("removes a task from the filtered list when its pending status change resolves", async () => {
+    const { act, cleanup, fireEvent, render } = await import(
+      "@testing-library/react"
     );
-  }
+    const { default: TaskManagement } = await import("./task-management");
+    const { promise, resolve } = Promise.withResolvers<Response>();
+    let savedTask = baseTask;
+    let patchStarted = false;
+    const queries: URLSearchParams[] = [];
+
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/projects/1") return jsonResponse(project);
+      if (url.pathname === "/tasks/10") return jsonResponse(savedTask);
+      if (url.pathname === "/tasks/10/status" && init?.method === "PATCH") {
+        patchStarted = true;
+        return promise;
+      }
+      if (url.pathname === "/tasks") {
+        queries.push(url.searchParams);
+        const status = url.searchParams.get("status");
+        const data = [savedTask, otherTask].filter(
+          (task) => !status || task.status === status,
+        );
+        return jsonResponse({
+          data,
+          meta: { total: data.length, page: 1, limit: 10, lastPage: 1 },
+        });
+      }
+      return jsonResponse({ message: "Unexpected request" }, 500);
+    };
+
+    const view = render(
+      <TaskManagement
+        projects={[project]}
+        accessToken="mock-token"
+        apiUrl="http://api.test"
+        currentMember={member}
+      />,
+    );
+
+    try {
+      const statusFilter = view.getByRole("option", { name: "En progreso" })
+        .parentElement;
+      assert.ok(statusFilter);
+      fireEvent.change(statusFilter, { target: { value: "in_progress" } });
+      fireEvent.click(await view.findByRole("button", { name: baseTask.title }));
+      fireEvent.click(await view.findByRole("button", { name: "En revisión" }));
+      assert.equal(patchStarted, true);
+      fireEvent.click(view.getByRole("button", { name: /Volver a la lista/ }));
+      const priorityFilter = view.getByRole("option", { name: "Alta (3)" })
+        .parentElement;
+      assert.ok(priorityFilter);
+      fireEvent.change(priorityFilter, { target: { value: "high" } });
+      await view.findByRole("button", { name: baseTask.title });
+      const queryCount = queries.length;
+
+      await act(async () => {
+        savedTask = { ...baseTask, status: "in_review" };
+        resolve(jsonResponse(savedTask));
+      });
+
+      assert.equal(queries.length, queryCount + 1);
+      assert.equal(queries.at(-1)?.get("status"), "in_progress");
+      assert.equal(queries.at(-1)?.get("priority"), "high");
+      assert.equal(view.queryByRole("button", { name: baseTask.title }), null);
+      view.getByRole("button", { name: otherTask.title });
+      assert.equal(
+        view.queryByText(/Estado de «Implementar colaboración»/),
+        null,
+      );
+    } finally {
+      cleanup();
+    }
+  });
 
   it("allows unavailable members and excludes disabled members when assigning tasks per FR-55", async () => {
     const [{ cleanup, fireEvent, render }, { default: TaskManagement }] =
