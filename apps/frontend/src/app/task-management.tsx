@@ -1,11 +1,21 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  FormEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   appendCommentToMatchingTask,
   CollaborationMember,
   formatCollaborationTimestamp,
+  formatTaskStatusError,
   TaskCommentItem,
+  TASK_STATUS_LABELS,
 } from "./task-collaboration";
 
 type Area = {
@@ -185,19 +195,19 @@ const PRIORITY_INFO: Record<
 
 const STATUS_INFO: Record<TaskStatus, { label: string; style: string }> = {
   todo: {
-    label: "Por hacer",
+    label: TASK_STATUS_LABELS.todo,
     style: "bg-zinc-800 text-zinc-300 border border-zinc-700/55",
   },
   in_progress: {
-    label: "En progreso",
+    label: TASK_STATUS_LABELS.in_progress,
     style: "bg-indigo-500/10 text-indigo-400 border border-indigo-500/20",
   },
   in_review: {
-    label: "En revisión",
+    label: TASK_STATUS_LABELS.in_review,
     style: "bg-amber-500/10 text-amber-400 border border-amber-500/20",
   },
   done: {
-    label: "Completada",
+    label: TASK_STATUS_LABELS.done,
     style: "bg-lime-500/10 text-lime-400 border border-lime-500/20",
   },
 };
@@ -340,6 +350,10 @@ export default function TaskManagement({
   const [page, setPage] = useState(1);
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
   const [taskDetail, setTaskDetail] = useState<Task | null>(null);
+  const [taskDetailVersion, setTaskDetailVersion] = useState(0);
+  const [failedTaskDetailId, setFailedTaskDetailId] = useState<number | null>(
+    null,
+  );
 
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -347,6 +361,10 @@ export default function TaskManagement({
   const [tasksLoading, setTasksLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const statusTransitionVersion = useRef(0);
+  const savingStatusTasks = useRef(new Set<number>());
+  const [pendingStatusTasks, setPendingStatusTasks] = useState<number[]>([]);
+  const taskQueryVersion = useRef(0);
   const [commentDrafts, setCommentDrafts] = useState<Record<number, string>>(
     {},
   );
@@ -567,9 +585,12 @@ export default function TaskManagement({
   }, [selectedProjectId, statusFilter, priorityFilter, debouncedSearch]);
 
   const loadTasks = useCallback(async () => {
+    const queryVersion = ++taskQueryVersion.current;
+    const isCurrentQuery = () => taskQueryVersion.current === queryVersion;
     if (selectedProjectId === null) {
       setTasks([]);
       setMeta(null);
+      setTasksLoading(false);
       return;
     }
     setTasksLoading(true);
@@ -587,16 +608,18 @@ export default function TaskManagement({
         accessToken,
         path,
       );
+      if (!isCurrentQuery()) return;
       setTasks(payload.data);
       setMeta(payload.meta);
     } catch (currentError) {
+      if (!isCurrentQuery()) return;
       setError(
         currentError instanceof Error
           ? currentError.message
           : "No se pudieron cargar las tareas",
       );
     } finally {
-      setTasksLoading(false);
+      if (isCurrentQuery()) setTasksLoading(false);
     }
   }, [
     selectedProjectId,
@@ -607,6 +630,13 @@ export default function TaskManagement({
     apiUrl,
     accessToken,
   ]);
+
+  const latestLoadTasks = useRef(loadTasks);
+  const latestSelectedTaskId = useRef(selectedTaskId);
+  useLayoutEffect(() => {
+    latestLoadTasks.current = loadTasks;
+    latestSelectedTaskId.current = selectedTaskId;
+  }, [loadTasks, selectedTaskId]);
 
   useEffect(() => {
     void loadTasks();
@@ -620,8 +650,10 @@ export default function TaskManagement({
     }
 
     let ignore = false;
+    const canConfirmStatus = !savingStatusTasks.current.has(selectedTaskId);
     const loadDetail = async () => {
       setLoading(true);
+      setFailedTaskDetailId(null);
       setError("");
       try {
         const detail = await requestJson<Task>(
@@ -629,9 +661,19 @@ export default function TaskManagement({
           accessToken,
           `/tasks/${selectedTaskId}`,
         );
-        if (!ignore) setTaskDetail(detail);
+        if (!ignore) {
+          setTaskDetail(detail);
+          if (canConfirmStatus && !savingStatusTasks.current.has(detail.id)) {
+            setPendingStatusTasks((current) =>
+              current.includes(detail.id)
+                ? current.filter((id) => id !== detail.id)
+                : current,
+            );
+          }
+        }
       } catch (currentError) {
         if (!ignore) {
+          setFailedTaskDetailId(selectedTaskId);
           setError(
             currentError instanceof Error
               ? currentError.message
@@ -647,7 +689,7 @@ export default function TaskManagement({
     return () => {
       ignore = true;
     };
-  }, [selectedTaskId, apiUrl, accessToken, selectedProjectId]);
+  }, [selectedTaskId, apiUrl, accessToken, selectedProjectId, taskDetailVersion]);
 
   // Search filter
   // Search filtering is now handled on the backend
@@ -695,7 +737,13 @@ export default function TaskManagement({
   const handleTransition = async (nextStatus: TaskStatus) => {
     if (!taskDetail || nextStatus === taskDetail.status) return;
     const taskId = taskDetail.id;
+    if (loading || pendingStatusTasks.includes(taskId)) return;
+    const transitionVersion = ++statusTransitionVersion.current;
+    const isCurrent = () =>
+      statusTransitionVersion.current === transitionVersion;
     setLoading(true);
+    savingStatusTasks.current.add(taskId);
+    setPendingStatusTasks((current) => [...current, taskId]);
     setError("");
     setNotice("");
     try {
@@ -708,25 +756,29 @@ export default function TaskManagement({
           body: JSON.stringify({ status: nextStatus }),
         },
       );
-      setNotice(`Estado de la tarea cambiado a: ${STATUS_INFO[nextStatus].label}`);
-      // Refresh list & detail
-      await loadTasks();
-      const detail = await requestJson<Task>(
-        apiUrl,
-        accessToken,
-        `/tasks/${taskId}`,
-      );
-      setTaskDetail((current) =>
-        current?.id === detail.id ? detail : current,
-      );
+      savingStatusTasks.current.delete(taskId);
+      void latestLoadTasks.current();
+      if (isCurrent()) {
+        setNotice(
+          `Estado de «${taskDetail.title}» cambiado a: ${TASK_STATUS_LABELS[nextStatus]}`,
+        );
+      }
+      if (latestSelectedTaskId.current === taskId) {
+        setTaskDetailVersion((version) => version + 1);
+      } else {
+        setPendingStatusTasks((current) => current.filter((id) => id !== taskId));
+      }
     } catch (currentError) {
+      savingStatusTasks.current.delete(taskId);
+      setPendingStatusTasks((current) => current.filter((id) => id !== taskId));
+      if (!isCurrent()) return;
       setError(
         currentError instanceof Error
-          ? currentError.message
+          ? formatTaskStatusError(currentError.message)
           : "Error al cambiar el estado de la tarea",
       );
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   };
 
@@ -1028,6 +1080,8 @@ export default function TaskManagement({
                           <button
                             type="button"
                             onClick={() => {
+                              statusTransitionVersion.current += 1;
+                              setNotice("");
                               setSelectedTaskId(task.id);
                             }}
                             className="hover:text-[#5278d5] text-left transition"
@@ -1354,6 +1408,10 @@ export default function TaskManagement({
         <button
           type="button"
           onClick={() => {
+            statusTransitionVersion.current += 1;
+            setLoading(false);
+            setError("");
+            setNotice("");
             setSelectedTaskId(null);
             setTaskDetail(null);
           }}
@@ -1374,6 +1432,18 @@ export default function TaskManagement({
           {error}
         </div>
       )}
+
+      {selectedTaskId !== null &&
+        failedTaskDetailId === selectedTaskId &&
+        pendingStatusTasks.includes(selectedTaskId) && (
+          <button
+            type="button"
+            onClick={() => setTaskDetailVersion((version) => version + 1)}
+            className="rounded border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:text-white"
+          >
+            Reintentar la confirmación del estado
+          </button>
+        )}
 
       {taskDetail ? (
         <div className="space-y-6">
@@ -1651,15 +1721,25 @@ export default function TaskManagement({
                   {(["todo", "in_progress", "in_review", "done"] as TaskStatus[]).map(
                     (st) => {
                       const isActive = taskDetail.status === st;
-                      const isAllowed =
-                        canChangeStatus &&
+                      const followsOrder =
                         STATUS_TRANSITIONS[taskDetail.status]?.includes(st);
+                      const isAllowed = canChangeStatus && followsOrder;
 
                       return (
                         <button
                           key={st}
                           type="button"
-                          disabled={isActive || !isAllowed}
+                          disabled={
+                            isActive ||
+                            !isAllowed ||
+                            loading ||
+                            pendingStatusTasks.includes(taskDetail.id)
+                          }
+                          title={
+                            !isActive && !followsOrder
+                              ? "Solo se puede avanzar o retroceder un paso"
+                              : undefined
+                          }
                           onClick={() => handleTransition(st)}
                           className={`rounded px-3 py-1.5 text-xs font-semibold border transition ${
                             isActive
@@ -1675,6 +1755,11 @@ export default function TaskManagement({
                     },
                   )}
                 </div>
+                <p className="text-xs text-zinc-500">
+                  Orden: Por hacer → En progreso → En revisión → Completada.
+                  Puedes avanzar o retroceder un paso. El estado se cambia aquí,
+                  no desde «Editar».
+                </p>
               </div>
             </div>
           </div>
