@@ -351,6 +351,9 @@ export default function TaskManagement({
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
   const [taskDetail, setTaskDetail] = useState<Task | null>(null);
   const [taskDetailVersion, setTaskDetailVersion] = useState(0);
+  const [failedTaskDetailId, setFailedTaskDetailId] = useState<number | null>(
+    null,
+  );
 
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -650,6 +653,7 @@ export default function TaskManagement({
     const canConfirmStatus = !savingStatusTasks.current.has(selectedTaskId);
     const loadDetail = async () => {
       setLoading(true);
+      setFailedTaskDetailId(null);
       setError("");
       try {
         const detail = await requestJson<Task>(
@@ -669,6 +673,7 @@ export default function TaskManagement({
         }
       } catch (currentError) {
         if (!ignore) {
+          setFailedTaskDetailId(selectedTaskId);
           setError(
             currentError instanceof Error
               ? currentError.message
@@ -1427,6 +1432,18 @@ export default function TaskManagement({
           {error}
         </div>
       )}
+
+      {selectedTaskId !== null &&
+        failedTaskDetailId === selectedTaskId &&
+        pendingStatusTasks.includes(selectedTaskId) && (
+          <button
+            type="button"
+            onClick={() => setTaskDetailVersion((version) => version + 1)}
+            className="rounded border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:text-white"
+          >
+            Reintentar la confirmación del estado
+          </button>
+        )}
 
       {taskDetail ? (
         <div className="space-y-6">

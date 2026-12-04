@@ -391,7 +391,7 @@ describe("TaskManagement collaboration flow", () => {
     }
   });
 
-  it("confirms the reopened task before the list finishes refreshing", async () => {
+  it("retries status confirmation after a 503 while the list is still refreshing", async () => {
     const { act, cleanup, fireEvent, render } = await import(
       "@testing-library/react"
     );
@@ -402,15 +402,17 @@ describe("TaskManagement collaboration flow", () => {
     let savedTask = baseTask;
     let patchCalls = 0;
     let listStarted = false;
-    let detailStarted = false;
+    let confirmationCalls = 0;
 
     globalThis.fetch = async (input, init) => {
       const { pathname } = new URL(String(input));
       if (pathname === "/projects/1") return jsonResponse(project);
       if (pathname === "/tasks/10") {
         if (savedTask.status === "in_review") {
-          detailStarted = true;
-          return detail.promise;
+          confirmationCalls += 1;
+          return confirmationCalls === 1
+            ? detail.promise
+            : jsonResponse(savedTask);
         }
         return jsonResponse(savedTask);
       }
@@ -468,15 +470,31 @@ describe("TaskManagement collaboration flow", () => {
       });
 
       assert.equal(listStarted, true);
-      assert.equal(detailStarted, true);
+      assert.equal(confirmationCalls, 1);
       fireEvent.click(reviewButton);
       assert.equal(patchCalls, 1);
       assert.equal(doneButton.disabled, true);
 
       await act(async () => {
-        detail.resolve(jsonResponse(savedTask));
+        detail.resolve(
+          jsonResponse({ message: "Servicio no disponible" }, 503),
+        );
+      });
+      view.getByText("Servicio no disponible");
+      assert.equal(reviewButton.disabled, true);
+      assert.equal(doneButton.disabled, true);
+
+      await act(async () => {
+        fireEvent.click(
+          view.getByRole("button", {
+            name: "Reintentar la confirmación del estado",
+          }),
+        );
       });
 
+      assert.equal(confirmationCalls, 2);
+      assert.equal(patchCalls, 1);
+      assert.equal(view.queryByText("Servicio no disponible"), null);
       assert.equal(reviewButton.disabled, true);
       assert.equal(doneButton.disabled, false);
       assert.equal(
