@@ -47,6 +47,7 @@ export async function authorizedJson<T>(
   accessToken: string,
   init: RequestInit = {},
   timeoutMs = REQUEST_TIMEOUT_MS,
+  apiUrl = API_URL,
 ): Promise<T> {
   const method = (init.method ?? "GET").toUpperCase();
   if (
@@ -71,6 +72,7 @@ export async function authorizedJson<T>(
     { ...init, headers, cache: "no-store" },
     timeoutMs,
     true,
+    apiUrl,
   );
 }
 
@@ -95,6 +97,7 @@ async function requestJson<T>(
   init: RequestInit,
   timeoutMs: number,
   allowNoContent = false,
+  apiUrl = API_URL,
 ): Promise<T> {
   init.signal?.throwIfAborted();
   const deadline =
@@ -120,7 +123,7 @@ async function requestJson<T>(
   async function readResponse(): Promise<T> {
     let response: Response;
     try {
-      response = await fetch(`${API_URL}${path}`, { ...init, signal });
+      response = await fetch(`${apiUrl}${path}`, { ...init, signal });
     } catch {
       signal.throwIfAborted();
       throw networkError();

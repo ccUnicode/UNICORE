@@ -115,6 +115,7 @@ describe("TaskManagement collaboration flow", () => {
       ],
     };
 
+    let offline = true;
     globalThis.fetch = async (input, init) => {
       const requestUrl = new URL(
         typeof input === "string"
@@ -132,6 +133,7 @@ describe("TaskManagement collaboration flow", () => {
         return jsonResponse(project);
       }
       if (requestUrl.pathname === "/tasks" && method === "GET") {
+        if (offline) throw new TypeError("Network unavailable");
         return jsonResponse({
           data: [{ ...baseTask, status: detail.status }],
           meta: { total: 1, page: 1, limit: 10, lastPage: 1 },
@@ -186,6 +188,10 @@ describe("TaskManagement collaboration flow", () => {
     );
 
     try {
+      const retry = await view.findByRole("button", { name: "Reintentar" });
+      assert.match(view.getByRole("alert").textContent ?? "", /conectar con el servidor/);
+      offline = false;
+      fireEvent.click(retry);
       fireEvent.click(
         await view.findByRole("button", { name: "Implementar colaboración" }),
       );
