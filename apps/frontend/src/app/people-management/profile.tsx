@@ -9,6 +9,9 @@ import {
 } from "../member-profile-client";
 import {
   dangerButton,
+  fieldClass,
+  primaryButton,
+  secondaryButton,
   memberName,
   displayCycle,
   messageFrom,
@@ -164,6 +167,7 @@ export function MemberProfileManagementView({
               Reactivar miembro
             </button>
           )}
+          {canEdit && <PasswordForm key={member.id} memberId={member.id} accessToken={accessToken} />}
         </aside>
         <div className="grid gap-11">
           <section className="rounded-md bg-[#191822] p-6 lg:p-8">
@@ -371,6 +375,54 @@ function HistoryItem({ label, value }: { label: string; value: string }) {
     <div className="rounded-md border border-white/10 bg-white/[0.03] px-5 py-4">
       <p className="text-xs text-white/45">{label}</p>
       <p className="mt-2 text-sm font-semibold text-white/80">{value}</p>
+    </div>
+  );
+}
+
+function PasswordForm({ memberId, accessToken }: { memberId: number; accessToken: string }) {
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState("");
+  return (
+    <div className="mt-6 space-y-3">
+      {open ? (
+        <form className="space-y-3" onSubmit={async (event) => {
+          event.preventDefault();
+          if (saving) return;
+          const data = new FormData(event.currentTarget);
+          const password = data.get("password");
+          if (password !== data.get("confirmation")) {
+            setNotice("Las contraseñas deben coincidir.");
+            return;
+          }
+          setSaving(true);
+          setNotice("");
+          try {
+            await authorizedJson(`/auth/members/${memberId}/password`, accessToken, {
+              method: "PUT",
+              body: JSON.stringify({ password }),
+            });
+            setOpen(false);
+            setNotice("Contraseña guardada.");
+          } catch (error) {
+            setNotice(messageFrom(error));
+          } finally {
+            setSaving(false);
+          }
+        }}>
+          <label className="block">Nueva contraseña (12 a 128 caracteres)
+            <input className={fieldClass} name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required disabled={saving} />
+          </label>
+          <label className="block">Confirmar contraseña
+            <input className={fieldClass} name="confirmation" type="password" autoComplete="new-password" minLength={12} maxLength={128} required disabled={saving} />
+          </label>
+          <button className={primaryButton} disabled={saving}>{saving ? "Guardando…" : "Guardar contraseña"}</button>
+          <button className={secondaryButton} type="button" disabled={saving} onClick={() => { setOpen(false); setNotice(""); }}>Cancelar</button>
+        </form>
+      ) : (
+        <button className={secondaryButton} type="button" onClick={() => { setOpen(true); setNotice(""); }}>Asignar contraseña</button>
+      )}
+      <p role="status">{notice}</p>
     </div>
   );
 }

@@ -60,7 +60,8 @@ export async function authorizedJson<T>(
     return undefined as T;
   }
 
-  return response.json() as Promise<T>;
+  const body = await response.text();
+  return body === "" ? undefined as T : JSON.parse(body) as T;
 }
 
 export async function postJson<T>(path: string, body: unknown): Promise<T> {
