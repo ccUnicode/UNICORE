@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import * as nodeModule from "node:module";
-import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { JSDOM } from "jsdom";
 import { createElement } from "react";
@@ -225,17 +223,6 @@ function withRouter(component: React.ReactElement, router = defaultRouter) {
   );
 }
 
-type ResolveResult = { url: string; shortCircuit?: boolean };
-const { registerHooks } = nodeModule as typeof nodeModule & {
-  registerHooks(hooks: {
-    resolve(
-      specifier: string,
-      context: object,
-      nextResolve: (specifier: string, context: object) => ResolveResult,
-    ): ResolveResult;
-  }): { deregister(): void };
-};
-
 describe("API connection notices", () => {
   const member: Member = {
     id: 1,
@@ -250,7 +237,6 @@ describe("API connection notices", () => {
   };
 
   let dom: JSDOM;
-  let aliasHook: ReturnType<typeof registerHooks>;
 
   beforeEach(() => {
     dom = new JSDOM("<!doctype html><html><body></body></html>", {
@@ -264,24 +250,11 @@ describe("API connection notices", () => {
       HTMLElement: { configurable: true, value: dom.window.HTMLElement },
       MutationObserver: { configurable: true, value: dom.window.MutationObserver },
     });
-    const authClientUrl = pathToFileURL(
-      nodeModule.createRequire(__filename).resolve("./auth-client"),
-    ).href;
-    aliasHook = registerHooks({
-      resolve(specifier, context, nextResolve) {
-        // The CommonJS test compiler leaves Next's source alias intact.
-        if (specifier === "@/lib/auth-client") {
-          return { url: authClientUrl, shortCircuit: true };
-        }
-        return nextResolve(specifier, context);
-      },
-    });
   });
 
   afterEach(async () => {
     const { cleanup } = await import("@testing-library/react");
     cleanup();
-    aliasHook.deregister();
     dom.window.close();
   });
 

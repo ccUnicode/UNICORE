@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { ApiError, AUTH_TOKEN_STORAGE_KEY, postJson } from "@/lib/auth-client";
+import { ApiError, AUTH_TOKEN_STORAGE_KEY, postJson } from "../../lib/auth-client";
 import { BrandLogo } from "../components/brand-logo";
 import { BRAND_LOGO_WIDTHS } from "../components/brand-logo.config";
 import {

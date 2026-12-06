@@ -9,7 +9,7 @@ import {
   READ_ONLY_STORAGE_KEY,
   createRequestDeadline,
   getJson,
-} from "@/lib/auth-client";
+} from "../../lib/auth-client";
 import {
   loadMemberProfile,
   type MemberProfileLoadResult,

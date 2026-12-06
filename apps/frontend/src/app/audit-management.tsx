@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getJson } from "@/lib/auth-client";
+import { getJson } from "../lib/auth-client";
 
 export type AuditEvent = {
   id: number;

@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useState } from "react";
-import { authorizedJson } from "@/lib/auth-client";
+import { authorizedJson } from "../../lib/auth-client";
 import type { ManagedArea, ManagedAreaMembership, ManagedMember, ManagedProject } from "../people-management.types";
 import {
   canViewInternalMemberProfileFields,

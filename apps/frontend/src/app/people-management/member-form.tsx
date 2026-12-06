@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { authorizedJson } from "@/lib/auth-client";
+import { authorizedJson } from "../../lib/auth-client";
 import { TagInput } from "../components/tag-input";
 import type {
   ManagedArea,
