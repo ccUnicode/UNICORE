@@ -2,6 +2,10 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { authorizedJson } from "@/lib/auth-client";
+import {
+  UNI_STUDENT_CODE_ERROR,
+  UNI_STUDENT_CODE_PATTERN,
+} from "@/lib/uni-student-code";
 import { TagInput } from "../components/tag-input";
 import type {
   ManagedArea,
@@ -82,6 +86,7 @@ export function MemberForm({
     member?.skills?.map((skill) => skill.name) ?? [],
   );
   const activeAreas = areas.filter((area) => !area.isArchived);
+  const isUni = form.institution.trim().toUpperCase() === "UNI";
   const set = (key: keyof MemberFormState, value: string) =>
     setForm((current) => ({ ...current, [key]: value }));
   useEffect(() => {
@@ -100,6 +105,10 @@ export function MemberForm({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (submissionStarted.current) return;
+    if (isUni && !UNI_STUDENT_CODE_PATTERN.test(form.studentCode.trim())) {
+      setError(UNI_STUDENT_CODE_ERROR);
+      return;
+    }
     if (form.skills.length === 0) {
       setError("Agrega al menos una skill antes de guardar.");
       return;
@@ -110,7 +119,7 @@ export function MemberForm({
     try {
       const payload = {
         institution: form.institution.trim(),
-        studentCode: form.studentCode.trim() || (member ? null : undefined),
+        studentCode: isUni ? form.studentCode.trim() : null,
         firstNames: form.firstNames.trim(),
         lastNames: form.lastNames.trim(),
         major: form.major.trim(),
@@ -179,14 +188,14 @@ export function MemberForm({
             value={form.institution}
             onChange={(value) => set("institution", value)}
           />
-          <FormInput
-            label="Código de estudiante"
-            required={
-              !member && form.institution.trim().toUpperCase() === "UNI"
-            }
-            value={form.studentCode}
-            onChange={(value) => set("studentCode", value)}
-          />
+          {isUni && (
+            <FormInput
+              label="Código UNI"
+              required
+              value={form.studentCode}
+              onChange={(value) => set("studentCode", value)}
+            />
+          )}
           <FormInput
             label="Carrera"
             required

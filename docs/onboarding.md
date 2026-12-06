@@ -96,7 +96,7 @@ La primera vez que levantes el sistema, la base de datos estará vacía. Para cr
      "password": "PasswordSeguro123!",
      "member": {
        "institution": "UNI",
-       "studentCode": "20260000",
+       "studentCode": "20260000A",
        "firstNames": "Admin",
        "lastNames": "Presidencia",
        "major": "Ingeniería de Sistemas",

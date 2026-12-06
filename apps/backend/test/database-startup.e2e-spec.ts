@@ -220,7 +220,7 @@ describe('production database startup (PostgreSQL)', () => {
         password: 'ProjectPoolTest123!',
         member: {
           institution: 'UNI',
-          studentCode: '20260000',
+          studentCode: '20260000A',
           firstNames: 'Admin',
           lastNames: 'Presidencia',
           major: 'Ingenieria de Sistemas',
@@ -319,7 +319,7 @@ describe('production database startup (PostgreSQL)', () => {
         password: 'BootstrapTest123!',
         member: {
           institution: 'UNI',
-          studentCode: '20260000',
+          studentCode: '20260000A',
           firstNames: 'Admin',
           lastNames: 'Presidencia',
           major: 'Ingenieria de Sistemas',
@@ -344,7 +344,7 @@ describe('production database startup (PostgreSQL)', () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          studentCode: payload.member.studentCode,
+          studentCode: ' 20260000a ',
           password: payload.password,
         }),
       });
@@ -377,13 +377,90 @@ describe('production database startup (PostgreSQL)', () => {
         headers,
         body: JSON.stringify({
           ...payload.member,
-          studentCode: '20260001',
+          studentCode: '20260001b',
           role: 'miembro',
           areaId: area.id,
         }),
       });
       expect(memberResponse.status).toBe(201);
-      const member = (await memberResponse.json()) as { id: number };
+      const member = (await memberResponse.json()) as {
+        id: number;
+        studentCode: string;
+      };
+      expect(member.studentCode).toBe('20260001B');
+      const duplicate = await fetch(baseUrl + '/members', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          ...payload.member,
+          studentCode: '20260001B',
+          role: 'miembro',
+          areaId: area.id,
+        }),
+      });
+      expect(duplicate.status).toBe(409);
+
+      for (const studentCode of ['20260004ı', '20260004ſ']) {
+        const invalidLogin = await fetch(baseUrl + '/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ studentCode, password: payload.password }),
+        });
+        expect(invalidLogin.status).toBe(400);
+
+        const invalidCreate = await fetch(baseUrl + '/members', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            ...payload.member,
+            studentCode,
+            role: 'miembro',
+            areaId: area.id,
+          }),
+        });
+        expect(invalidCreate.status).toBe(400);
+
+        const invalidUpdate = await fetch(baseUrl + '/members/' + member.id, {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({ studentCode }),
+        });
+        expect(invalidUpdate.status).toBe(400);
+      }
+
+      const invalidEdit = await fetch(baseUrl + '/members/' + member.id, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ studentCode: null }),
+      });
+      expect(invalidEdit.status).toBe(400);
+      await expect(invalidEdit.json()).resolves.toMatchObject({
+        message: 'El código UNI debe tener ocho números y una letra al final.',
+      });
+      const edited = await fetch(baseUrl + '/members/' + member.id, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ studentCode: ' 20260002c ' }),
+      });
+      expect(edited.status).toBe(200);
+      await expect(edited.json()).resolves.toMatchObject({
+        studentCode: '20260002C',
+      });
+
+      const external = await fetch(baseUrl + '/members', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          ...payload.member,
+          institution: 'EXTERNA',
+          studentCode: null,
+          role: 'miembro',
+        }),
+      });
+      expect(external.status).toBe(201);
+      await expect(external.json()).resolves.toMatchObject({
+        studentCode: null,
+      });
       expect(
         await ds.query(
           'SELECT member_id, area_id, role FROM area_memberships WHERE member_id = $1',
@@ -526,6 +603,9 @@ describe('production database startup (PostgreSQL)', () => {
     await legacy.query(
       'ALTER TABLE members DROP CONSTRAINT chk_members_disabled_snapshot',
     );
+    await legacy.query(
+      'ALTER TABLE members DROP CONSTRAINT chk_members_uni_student_code',
+    );
     // Recreate the normalized-column constraints from the previous synchronized entities.
     await legacy.query('DROP INDEX "IDX_skills_normalized_name"');
     await legacy.query('DROP INDEX "IDX_project_labels_normalized_name"');
@@ -536,7 +616,7 @@ describe('production database startup (PostgreSQL)', () => {
       'ALTER TABLE project_labels ADD CONSTRAINT "UQ_28436983a02723256a6c833ec53" UNIQUE (normalized_name)',
     );
     await legacy.query(`INSERT INTO members (student_code, first_names, last_names, major, birth_date)
-      VALUES ('migration-test', 'Test', 'Member', 'Systems', '2000-01-01')`);
+      VALUES (' 20260001b ', 'Test', 'Member', 'Systems', '2000-01-01')`);
     await legacy.query(
       `INSERT INTO skills (name, normalized_name) VALUES ('Gestión', 'gestión'), ('gestion', 'gestion'), (' GESTION ', 'legacy-third')`,
     );
@@ -568,7 +648,7 @@ describe('production database startup (PostgreSQL)', () => {
     await legacy.destroy();
     const upgraded = await connect(url);
     expect(await upgraded.query('SELECT student_code FROM members')).toEqual([
-      { student_code: 'migration-test' },
+      { student_code: '20260001B' },
     ]);
     expect(
       await upgraded.query('SELECT name, normalized_name FROM skills'),
@@ -591,6 +671,58 @@ describe('production database startup (PostgreSQL)', () => {
     ]);
     await expectNoDrift(upgraded);
     expect(await upgraded.runMigrations()).toEqual([]);
+  });
+
+  it('rejects a non-ASCII student code before uppercasing or updating members', async () => {
+    const ds = await connect(await createDatabase());
+    await ds.undoLastMigration();
+    const [{ hasIcu }] = await ds.query<{ hasIcu: boolean }[]>(
+      `SELECT EXISTS (
+        SELECT 1 FROM pg_collation WHERE collname = 'und-x-icu'
+      ) AS "hasIcu"`,
+    );
+    if (hasIcu) {
+      await ds.query(
+        'ALTER TABLE members ALTER COLUMN student_code TYPE varchar(20) COLLATE "und-x-icu"',
+      );
+    }
+
+    const invalidCode = '20260004ſ';
+    await ds.query(
+      `INSERT INTO members (student_code, first_names, last_names, major, birth_date)
+       VALUES ($1, 'Test', 'One', 'Systems', '2000-01-01'),
+              ('20260004b', 'Test', 'Two', 'Systems', '2000-01-01')`,
+      [invalidCode],
+    );
+    await expect(ds.runMigrations()).rejects.toThrow(
+      'Corrige los códigos UNI inválidos o faltantes',
+    );
+    await expect(
+      ds.query('SELECT student_code FROM members ORDER BY id'),
+    ).resolves.toEqual([
+      { student_code: invalidCode },
+      { student_code: '20260004b' },
+    ]);
+  });
+
+  it('preserves existing accounts if the student code migration detects a collision', async () => {
+    const ds = await connect(await createDatabase());
+    await ds.undoLastMigration();
+    await ds.query(`
+      INSERT INTO members (student_code, first_names, last_names, major, birth_date)
+      VALUES ('20260002c', 'Test', 'One', 'Systems', '2000-01-01'),
+             ('20260002C', 'Test', 'Two', 'Systems', '2000-01-01')
+    `);
+
+    await expect(ds.runMigrations()).rejects.toThrow(
+      'Resuelve los códigos UNI duplicados al normalizar',
+    );
+    await expect(
+      ds.query('SELECT student_code FROM members ORDER BY id'),
+    ).resolves.toEqual([
+      { student_code: '20260002c' },
+      { student_code: '20260002C' },
+    ]);
   });
 
   it('detects a missing schema change instead of silently synchronizing it', async () => {
