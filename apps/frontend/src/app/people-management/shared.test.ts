@@ -1,11 +1,83 @@
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import * as nodeModule from "node:module";
 import { join, resolve } from "node:path";
 import { describe, it, test } from "node:test";
+import { pathToFileURL } from "node:url";
+import { JSDOM } from "jsdom";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ApiError } from "../../lib/auth-client";
+import type { AreaMetric } from "../people-management.types";
 import { MemberInitialsAvatar, memberInitials, messageFrom } from "./shared";
+
+describe("AreasManagementView", () => {
+  const sampleArea: AreaMetric = {
+    area: {
+      id: 1,
+      name: "Bienestar Estudiantil",
+      description: "Acompañamiento a estudiantes.",
+    },
+    memberCount: 0,
+    projectCount: 0,
+    members: [],
+    projects: [],
+  };
+
+  it("renders area cards without an empty image placeholder", async () => {
+    // The CommonJS test build preserves the Next.js import alias.
+    const { registerHooks } = nodeModule as typeof nodeModule & {
+      registerHooks(hooks: {
+        resolve(
+          specifier: string,
+          context: nodeModule.ResolveHookContext,
+          nextResolve: (
+            specifier: string,
+            context: nodeModule.ResolveHookContext,
+          ) => nodeModule.ResolveFnOutput,
+        ): nodeModule.ResolveFnOutput;
+      }): { deregister(): void };
+    };
+    const hook = registerHooks({
+      resolve(specifier, context, nextResolve) {
+        if (specifier === "@/lib/auth-client") {
+          return {
+            url: pathToFileURL(require.resolve("../../lib/auth-client")).href,
+            shortCircuit: true,
+          };
+        }
+        return nextResolve(specifier, context);
+      },
+    });
+    const { AreasManagementView } = await import("./areas").finally(() =>
+      hook.deregister(),
+    );
+    const markup = renderToStaticMarkup(
+      createElement(AreasManagementView, {
+        metrics: [sampleArea],
+        accessToken: "test-token",
+        currentRole: "presidencia",
+        onSelectArea: () => {},
+        onChanged: async () => {},
+      }),
+    );
+    const { window } = new JSDOM(markup);
+    try {
+      const cards = window.document.querySelectorAll("article");
+      assert.equal(cards.length, 1);
+      assert.equal(
+        cards[0].querySelector("h2")?.textContent,
+        sampleArea.area.name,
+      );
+      assert.equal(
+        window.document.querySelector('article [class~="bg-[#d9d9d9]"]'),
+        null,
+      );
+    } finally {
+      window.close();
+    }
+  });
+});
 
 test("uses the first letter of the given names and surnames", () => {
   assert.equal(memberInitials("Ana María", "García López"), "AG");
