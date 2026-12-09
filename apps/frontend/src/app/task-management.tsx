@@ -1,5 +1,6 @@
 "use client";
 
+import { authorizedJson } from "../lib/auth-client";
 import {
   FormEvent,
   useCallback,
@@ -584,9 +585,11 @@ export default function TaskManagement({
     setPage(1);
   }, [selectedProjectId, statusFilter, priorityFilter, debouncedSearch]);
 
+  const [taskListError, setTaskListError] = useState("");
   const loadTasks = useCallback(async () => {
     const queryVersion = ++taskQueryVersion.current;
     const isCurrentQuery = () => taskQueryVersion.current === queryVersion;
+    setTaskListError("");
     if (selectedProjectId === null) {
       setTasks([]);
       setMeta(null);
@@ -603,17 +606,15 @@ export default function TaskManagement({
         path += `&search=${encodeURIComponent(debouncedSearch.trim())}`;
       }
 
-      const payload = await requestJson<PaginatedResponse<Task>>(
-        apiUrl,
-        accessToken,
-        path,
+      const payload = await authorizedJson<PaginatedResponse<Task>>(
+        path, accessToken, {}, undefined, apiUrl,
       );
       if (!isCurrentQuery()) return;
       setTasks(payload.data);
       setMeta(payload.meta);
     } catch (currentError) {
       if (!isCurrentQuery()) return;
-      setError(
+      setTaskListError(
         currentError instanceof Error
           ? currentError.message
           : "No se pudieron cargar las tareas",
@@ -635,8 +636,14 @@ export default function TaskManagement({
   const latestSelectedTaskId = useRef(selectedTaskId);
   useLayoutEffect(() => {
     latestLoadTasks.current = loadTasks;
+    const version = taskQueryVersion;
+    return () => {
+      version.current++;
+    };
+  }, [loadTasks]);
+  useLayoutEffect(() => {
     latestSelectedTaskId.current = selectedTaskId;
-  }, [loadTasks, selectedTaskId]);
+  }, [selectedTaskId]);
 
   useEffect(() => {
     void loadTasks();
@@ -861,7 +868,7 @@ export default function TaskManagement({
 
         setNotice("Tarea creada con éxito");
         setShowCreate(false);
-        await loadTasks();
+        await latestLoadTasks.current();
         setSelectedTaskId(newTask.id);
       } else if (editing && taskDetail) {
         // Validation: Must select at least 1 assignee
@@ -905,7 +912,7 @@ export default function TaskManagement({
 
         setNotice("Tarea modificada con éxito");
         setEditing(false);
-        await loadTasks();
+        await latestLoadTasks.current();
         // Reload detail
         const detail = await requestJson<Task>(
           apiUrl,
@@ -1041,6 +1048,11 @@ export default function TaskManagement({
           {tasksLoading ? (
             <div className="py-20 text-center text-sm text-zinc-400">
               Cargando tareas...
+            </div>
+          ) : taskListError ? (
+            <div role="alert" className="space-y-3 py-12 text-center text-zinc-300">
+              <p>{taskListError}</p>
+              <button type="button" className="underline" onClick={() => void loadTasks()}>Reintentar</button>
             </div>
           ) : filteredTasks.length === 0 ? (
             <div className="py-20 text-center text-zinc-400">

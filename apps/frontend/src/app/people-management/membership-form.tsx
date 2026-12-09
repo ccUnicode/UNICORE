@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useState } from "react";
-import { authorizedJson } from "@/lib/auth-client";
+import { authorizedJson } from "../../lib/auth-client";
 import type { ManagedArea, ManagedAreaMembership } from "../people-management.types";
 import { Feedback, fieldClass, labelClass, messageFrom, Modal, primaryButton, secondaryButton } from "./shared";
 

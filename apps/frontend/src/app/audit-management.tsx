@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getJson } from "@/lib/auth-client";
+import { getJson, isApiConnectionError } from "../lib/auth-client";
 
 export type AuditEvent = {
   id: number;
@@ -66,6 +66,8 @@ export default function AuditManagementView({ accessToken }: AuditManagementProp
   const [meta, setMeta] = useState({ total: 0, page: 1, limit: 10, lastPage: 1 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [canRetry, setCanRetry] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [selectedEvent, setSelectedEvent] = useState<AuditEvent | null>(null);
 
   // Filters
@@ -80,6 +82,7 @@ export default function AuditManagementView({ accessToken }: AuditManagementProp
     async function loadAuditEvents() {
       setLoading(true);
       setError("");
+      setCanRetry(false);
       try {
         const queryParams = new URLSearchParams();
         queryParams.set("page", page.toString());
@@ -97,6 +100,7 @@ export default function AuditManagementView({ accessToken }: AuditManagementProp
       } catch (err: unknown) {
         if (!ignore) {
           setError(err instanceof Error ? err.message : "Error al cargar eventos de auditoría");
+          setCanRetry(isApiConnectionError(err));
         }
       } finally {
         if (!ignore) setLoading(false);
@@ -107,7 +111,7 @@ export default function AuditManagementView({ accessToken }: AuditManagementProp
     return () => {
       ignore = true;
     };
-  }, [accessToken, page, entityTypeFilter, actionFilter, dateFromFilter, dateToFilter]);
+  }, [accessToken, page, entityTypeFilter, actionFilter, dateFromFilter, dateToFilter, loadAttempt]);
 
   const formatDate = (dateStr?: string) => {
     if (!dateStr) return "-";
@@ -252,7 +256,16 @@ export default function AuditManagementView({ accessToken }: AuditManagementProp
       <div className="bg-[#191822] rounded-2xl border border-slate-800 shadow-sm overflow-hidden">
         {error && (
           <div className="p-4 bg-rose-950/40 border-b border-rose-900 text-rose-300 text-sm">
-            {error}
+            <p role="alert">{error}</p>
+            {canRetry && (
+              <button
+                type="button"
+                className="mt-3 rounded-md bg-white/8 px-3 py-2 text-sm font-semibold hover:bg-white/12"
+                onClick={() => setLoadAttempt((attempt) => attempt + 1)}
+              >
+                Reintentar
+              </button>
+            )}
           </div>
         )}
 

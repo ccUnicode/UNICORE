@@ -9,6 +9,11 @@ import {
   useRef,
   useState,
 } from "react";
+import {
+  authorizedJson,
+  createRequestDeadline,
+  isApiConnectionError,
+} from "../lib/auth-client";
 import { formatProjectProgress, ProgressBar } from "./project-progress";
 import {
   combineProjectExperience,
@@ -242,23 +247,27 @@ async function fetchProjectList(
   accessToken: string,
   archived: boolean,
 ): Promise<Project[]> {
-  const first = await requestJson<PaginatedProjects>(
-    apiUrl,
-    accessToken,
-    `/projects?page=1&limit=100&archived=${archived}`,
-  );
-  const projects = [...first.data];
-
-  for (let page = 2; page <= first.meta.lastPage; page += 1) {
-    const next = await requestJson<PaginatedProjects>(
-      apiUrl,
-      accessToken,
+  const { signal, clear } = createRequestDeadline();
+  const loadPage = (page: number) =>
+    authorizedJson<PaginatedProjects>(
       `/projects?page=${page}&limit=100&archived=${archived}`,
+      accessToken,
+      { signal },
+      undefined,
+      apiUrl,
     );
-    projects.push(...next.data);
-  }
+  try {
+    const first = await loadPage(1);
+    const projects = [...first.data];
+    for (let page = 2; page <= first.meta.lastPage; page += 1) {
+      const next = await loadPage(page);
+      projects.push(...next.data);
+    }
 
-  return projects;
+    return projects;
+  } finally {
+    clear();
+  }
 }
 
 export default function ProjectManagement({
@@ -279,6 +288,11 @@ export default function ProjectManagement({
     null,
   );
   const [projectDetail, setProjectDetail] = useState<Project | null>(null);
+  const [detailLoadAttempt, setDetailLoadAttempt] = useState(0);
+  const [detailLoadError, setDetailLoadError] = useState<{
+    message: string;
+    canRetry: boolean;
+  } | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState(false);
   const [query, setQuery] = useState("");
@@ -287,6 +301,11 @@ export default function ProjectManagement({
   const [labelFilter, setLabelFilter] = useState("");
   const [loading, setLoading] = useState(false);
   const [archivedLoading, setArchivedLoading] = useState(false);
+  const [archivedLoadError, setArchivedLoadError] = useState<{
+    message: string;
+    canRetry: boolean;
+  } | null>(null);
+  const [archivedLoadAttempt, setArchivedLoadAttempt] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -334,17 +353,18 @@ export default function ProjectManagement({
 
     const loadArchived = async () => {
       setArchivedLoading(true);
-      setError("");
+      setArchivedLoadError(null);
       try {
         const loaded = await fetchProjectList(apiUrl, accessToken, true);
         if (!ignore) setArchivedProjects(loaded);
       } catch (currentError) {
         if (!ignore) {
-          setError(
-            currentError instanceof Error
+          setArchivedLoadError({
+            message: currentError instanceof Error
               ? currentError.message
               : "No se pudieron cargar los proyectos archivados",
-          );
+            canRetry: isApiConnectionError(currentError),
+          });
         }
       } finally {
         if (!ignore) setArchivedLoading(false);
@@ -355,35 +375,37 @@ export default function ProjectManagement({
     return () => {
       ignore = true;
     };
-  }, [accessToken, apiUrl, archivedOnly]);
+  }, [accessToken, apiUrl, archivedOnly, archivedLoadAttempt]);
 
   useEffect(() => {
+    setProjectDetail(null);
+    setDetailLoadError(null);
     if (selectedProjectId === null) {
-      setProjectDetail(null);
       return;
     }
 
     let ignore = false;
     const loadDetail = async () => {
-      setLoading(true);
       setError("");
       try {
-        const detail = await requestJson<Project>(
-          apiUrl,
-          accessToken,
+        const detail = await authorizedJson<Project>(
           `/projects/${selectedProjectId}`,
+          accessToken,
+          {},
+          undefined,
+          apiUrl,
         );
         if (!ignore) setProjectDetail(detail);
       } catch (currentError) {
         if (!ignore) {
-          setError(
-            currentError instanceof Error
-              ? currentError.message
-              : "No se pudo cargar el proyecto",
-          );
+          setDetailLoadError({
+            message:
+              currentError instanceof Error
+                ? currentError.message
+                : "No se pudo cargar el proyecto",
+            canRetry: isApiConnectionError(currentError),
+          });
         }
-      } finally {
-        if (!ignore) setLoading(false);
       }
     };
 
@@ -391,7 +413,7 @@ export default function ProjectManagement({
     return () => {
       ignore = true;
     };
-  }, [accessToken, apiUrl, selectedProjectId]);
+  }, [accessToken, apiUrl, detailLoadAttempt, selectedProjectId]);
 
   const selectedProjectIdRef = useRef(selectedProjectId);
   useEffect(() => {
@@ -463,6 +485,21 @@ export default function ProjectManagement({
     }, "Proyecto archivado. Solo aparecerá al solicitar proyectos archivados.");
   };
 
+  const archivedErrorNotice = archivedLoadError && (
+    <div className="mt-5 rounded-md border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-100">
+      <p role="alert">{archivedLoadError.message}</p>
+      {(archivedLoadError.canRetry || selectedProjectId !== null) && (
+        <button
+          type="button"
+          className="mt-3 rounded-md bg-white/8 px-3 py-2 text-sm font-semibold hover:bg-white/12"
+          onClick={() => setArchivedLoadAttempt((attempt) => attempt + 1)}
+        >
+          Reintentar
+        </button>
+      )}
+    </div>
+  );
+
   if (selectedProjectId !== null) {
     return (
       <div>
@@ -478,7 +515,21 @@ export default function ProjectManagement({
           ← Volver a proyectos
         </button>
         <Feedback error={error} notice={notice} />
-        {projectDetail ? (
+        {archivedErrorNotice}
+        {detailLoadError ? (
+          <div className="mb-6 rounded-md border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-100">
+            <p role="alert">{detailLoadError.message}</p>
+            {detailLoadError.canRetry && (
+              <button
+                type="button"
+                className="mt-3 rounded-md bg-white/8 px-3 py-2 text-sm font-semibold hover:bg-white/12"
+                onClick={() => setDetailLoadAttempt((attempt) => attempt + 1)}
+              >
+                Reintentar
+              </button>
+            )}
+          </div>
+        ) : projectDetail ? (
           editing ? (
             <ProjectForm
               mode="edit"
@@ -499,7 +550,9 @@ export default function ProjectManagement({
           ) : (
             <ProjectDetail
               project={projectDetail}
-              portfolioProjects={experienceProjects}
+              portfolioProjects={
+                archivedLoading || archivedLoadError ? null : experienceProjects
+              }
               members={members}
               canManage={canManage && !projectDetail.isArchived}
               loading={loading}
@@ -654,6 +707,7 @@ export default function ProjectManagement({
       {(loading || (archivedOnly && archivedLoading)) && (
         <p className="mt-5 text-sm text-white/50">Actualizando…</p>
       )}
+      {archivedOnly && archivedErrorNotice}
       <div className="mt-8 grid gap-6 xl:grid-cols-2">
         {filteredProjects.map((project) => (
           <ProjectCard
@@ -663,7 +717,10 @@ export default function ProjectManagement({
           />
         ))}
       </div>
-      {!loading && !archivedLoading && filteredProjects.length === 0 && (
+      {!loading &&
+        !archivedLoading &&
+        !(archivedOnly && archivedLoadError) &&
+        filteredProjects.length === 0 && (
         <div className="mt-8 rounded-md border border-dashed border-white/15 p-10 text-center text-sm text-white/45">
           No hay proyectos que coincidan con los filtros.
         </div>
@@ -880,7 +937,7 @@ export function ProjectDetail({
   initialTasks,
 }: {
   project: Project;
-  portfolioProjects: Project[];
+  portfolioProjects: Project[] | null;
   members: Member[];
   canManage: boolean;
   loading: boolean;
@@ -1087,7 +1144,7 @@ function TeamPanel({
   onError,
 }: {
   project: Project;
-  portfolioProjects: Project[];
+  portfolioProjects: Project[] | null;
   members: Member[];
   canManage: boolean;
   loading: boolean;
@@ -1129,15 +1186,15 @@ function TeamPanel({
   const majors = Array.from(
     new Set(areaCandidates.map((member) => member.major).filter(Boolean)),
   ).sort((a, b) => a.localeCompare(b));
-  const projectLabels = getPortfolioLabelNames(portfolioProjects);
+  const projectLabels = getPortfolioLabelNames(portfolioProjects ?? []);
 
   const candidates = filterAndSortProjectCandidates(
     areaCandidates,
-    portfolioProjects,
+    portfolioProjects ?? [],
     {
       query: candidateQuery,
       skill: skillFilter,
-      projectLabel: labelFilter,
+      projectLabel: portfolioProjects ? labelFilter : "",
       cycle: cycleFilter,
       major: majorFilter,
     },
@@ -1292,11 +1349,16 @@ function TeamPanel({
             </select>
             <select
               aria-label="Filtrar por etiqueta del proyecto"
-              value={labelFilter}
+              value={portfolioProjects ? labelFilter : ""}
+              disabled={portfolioProjects === null}
               onChange={(event) => setLabelFilter(event.target.value)}
               className={inputClass}
             >
-              <option value="">Todas las etiquetas</option>
+              <option value="">
+                {portfolioProjects
+                  ? "Todas las etiquetas"
+                  : "Experiencia previa no disponible"}
+              </option>
               {projectLabels.map((label) => (
                 <option key={label} value={label}>
                   Proyecto previo: {label}

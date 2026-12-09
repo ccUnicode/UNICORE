@@ -1,11 +1,11 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { authorizedJson } from "@/lib/auth-client";
+import { authorizedJson } from "../../lib/auth-client";
 import {
   UNI_STUDENT_CODE_ERROR,
   UNI_STUDENT_CODE_PATTERN,
-} from "@/lib/uni-student-code";
+} from "../../lib/uni-student-code";
 import { TagInput } from "../components/tag-input";
 import type {
   ManagedArea,

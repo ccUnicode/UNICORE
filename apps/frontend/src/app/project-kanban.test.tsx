@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { JSDOM } from "jsdom";
 import type { Member, Project, ProjectPhase } from "./project-management";
+import { REQUEST_TIMEOUT_MS } from "../lib/auth-client";
 import ProjectManagement, { ProjectDetail } from "./project-management";
 import type { KanbanTask } from "./project-kanban";
 import {
@@ -665,6 +666,216 @@ describe("ProjectKanban UI and ProjectDetail Tab integration", () => {
       assert.ok(getByTestId("kanban-card-101"));
     });
   });
+
+  for (const code of ["TIMEOUT", "NETWORK"] as const) {
+    it(`retries the current project detail after ${code} and ignores an older timeout`, async (context) => {
+      const { act, cleanup, fireEvent, render, waitFor } =
+        await import("@testing-library/react");
+      const otherProject: Project = {
+        ...sampleProject,
+        id: 51,
+        name: "Sistema de Becas",
+      };
+      const realSetTimeout = globalThis.setTimeout;
+      const deadlines = new Map<string, () => void>();
+      let expireRequest: (() => void) | undefined;
+      context.mock.method(
+        globalThis,
+        "setTimeout",
+        (callback: () => void, delay?: number) => {
+          if (delay === REQUEST_TIMEOUT_MS) expireRequest = callback;
+          return realSetTimeout(callback, delay);
+        },
+      );
+      const paths: string[] = [];
+      globalThis.fetch = async (input) => {
+        const { pathname } = new URL(String(input));
+        if (pathname === "/projects") {
+          return Response.json({ data: [], meta: { lastPage: 1 } });
+        }
+        paths.push(pathname);
+        if (expireRequest) deadlines.set(pathname, expireRequest);
+        if (paths.length === 3) {
+          return Response.json({ ...otherProject, name: "Detalle de Becas" });
+        }
+        if (paths.length === 2 && code === "NETWORK") {
+          throw new TypeError("Network unavailable");
+        }
+        return new Promise<Response>(() => {});
+      };
+
+      const view = render(
+        <ProjectManagement
+          projects={[sampleProject, otherProject]}
+          areas={[]}
+          members={[]}
+          currentRole="presidencia"
+          apiUrl="http://api.test"
+          accessToken="token"
+          onProjectsChanged={async () => {}}
+        />,
+      );
+      try {
+        fireEvent.click(
+          view.getByRole("button", { name: `Ver detalle de ${sampleProject.name}` }),
+        );
+        await waitFor(() => assert.ok(deadlines.has("/projects/50")));
+        fireEvent.click(view.getByRole("button", { name: /Volver a proyectos/ }));
+        fireEvent.click(
+          view.getByRole("button", { name: `Ver detalle de ${otherProject.name}` }),
+        );
+        await waitFor(() => assert.ok(deadlines.has("/projects/51")));
+        if (code === "TIMEOUT") {
+          await act(async () => deadlines.get("/projects/51")?.());
+        }
+
+        const alert = await view.findByRole("alert");
+        assert.match(
+          alert.textContent ?? "",
+          code === "TIMEOUT" ? /no respondió a tiempo/ : /No se pudo conectar/,
+        );
+        assert.equal(view.queryByText("Cargando…"), null);
+        fireEvent.click(view.getByRole("button", { name: "Reintentar" }));
+        await view.findByText("Detalle de Becas");
+        assert.deepEqual(paths, ["/projects/50", "/projects/51", "/projects/51"]);
+
+        await act(async () => deadlines.get("/projects/50")?.());
+        assert.ok(view.getByText("Detalle de Becas"));
+        assert.equal(view.queryByRole("alert"), null);
+        assert.equal(view.queryByRole("button", { name: "Reintentar" }), null);
+      } finally {
+        cleanup();
+      }
+    });
+  }
+
+  it("retries archived projects from the detail before enabling experience filtering", async () => {
+    const { act, cleanup, fireEvent, render } =
+      await import("@testing-library/react");
+    const archivedProject: Project = {
+      ...sampleProject,
+      id: 51,
+      isArchived: true,
+      labels: [{ name: "Becas" }],
+    };
+    let rejectArchived: ((error: Error) => void) | undefined;
+    let archivedRequests = 0;
+    globalThis.fetch = async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === `/projects/${sampleProject.id}`) {
+        return Response.json(sampleProject);
+      }
+      assert.equal(url.searchParams.get("archived"), "true");
+      archivedRequests++;
+      if (archivedRequests === 1) {
+        return new Promise<Response>((_, reject) => {
+          rejectArchived = reject;
+        });
+      }
+      return Response.json({ data: [archivedProject], meta: { lastPage: 1 } });
+    };
+
+    const view = render(
+      <ProjectManagement
+        projects={[{ ...sampleProject, labels: [{ name: "Sistemas" }] }]}
+        areas={[]}
+        members={[]}
+        currentRole="presidencia"
+        apiUrl="http://api.test"
+        accessToken="token"
+        onProjectsChanged={async () => {}}
+      />,
+    );
+    try {
+      fireEvent.click(view.getByRole("button", { name: /Ver detalle/ }));
+      fireEvent.click(await view.findByRole("button", { name: "+ Agregar" }));
+      const filter = view.getByRole("combobox", {
+        name: "Filtrar por etiqueta del proyecto",
+      });
+      assert.ok(filter.hasAttribute("disabled"));
+      const failArchived = rejectArchived;
+      assert.ok(failArchived);
+      await act(async () => failArchived(new TypeError("Network unavailable")));
+      assert.match(view.getByRole("alert").textContent ?? "", /No se pudo conectar/);
+      assert.ok(filter.hasAttribute("disabled"));
+      assert.equal(view.queryByRole("option", { name: "Proyecto previo: Sistemas" }), null);
+
+      fireEvent.click(view.getByRole("button", { name: "Reintentar" }));
+      await view.findByRole("option", { name: "Proyecto previo: Becas" });
+      assert.equal(filter.hasAttribute("disabled"), false);
+      assert.equal(archivedRequests, 2);
+      assert.equal(view.queryByRole("alert"), null);
+    } finally {
+      cleanup();
+    }
+  });
+
+  for (const list of ["archived projects", "board"] as const) {
+    it(`retries the ${list} after the shared deadline expires`, async (context) => {
+      const { cleanup, fireEvent, render, waitFor } =
+        await import("@testing-library/react");
+      const realSetTimeout = globalThis.setTimeout;
+      context.mock.method(
+        globalThis,
+        "setTimeout",
+        (callback: () => void, delay?: number) =>
+          realSetTimeout(callback, delay === REQUEST_TIMEOUT_MS ? 30 : delay),
+      );
+      const response = {
+        data: list === "board" ? sampleTasks : [sampleProject],
+        meta: { total: 1, page: 1, limit: 100, lastPage: 1 },
+      };
+      const requests: string[] = [];
+      globalThis.fetch = async (input) => {
+        const url = new URL(String(input));
+        requests.push(url.pathname + url.search);
+        const timeoutRequest = list === "board" ? 1 : 2;
+        if (requests.length === timeoutRequest) {
+          return new Promise<Response>(() => {});
+        }
+        return Response.json(response);
+      };
+
+      const view = render(
+        list === "board" ? (
+          <ProjectKanbanBoard
+            project={sampleProject}
+            apiUrl="http://api.test"
+            accessToken="token"
+            onRefresh={async () => {}}
+          />
+        ) : (
+          <ProjectManagement
+            projects={[]}
+            areas={[]}
+            members={[]}
+            currentRole="presidencia"
+            apiUrl="http://api.test"
+            accessToken="token"
+            onProjectsChanged={async () => {}}
+          />
+        ),
+      );
+      try {
+        if (list === "archived projects") {
+          await waitFor(() => assert.equal(requests.length, 1));
+          fireEvent.click(view.getByRole("button", { name: "Ver archivados" }));
+        }
+        const alert = await view.findByRole("alert");
+        assert.match(alert.textContent ?? "", /El servidor no respondió a tiempo/);
+        fireEvent.click(view.getByRole("button", { name: "Reintentar" }));
+        const title = list === "board" ? sampleTasks[0].title : sampleProject.name;
+        assert.ok(await view.findByText(title));
+        const expected = list === "board"
+          ? `/tasks?projectId=${sampleProject.id}&page=1&limit=100`
+          : "/projects?page=1&limit=100&archived=true";
+        assert.deepEqual(requests, Array(list === "board" ? 2 : 3).fill(expected));
+        assert.equal(view.queryByRole("button", { name: "Reintentar" }), null);
+      } finally {
+        cleanup();
+      }
+    });
+  }
 
   it("synchronizes the board when moving task to Hecho while switching tabs and updates phase and project progress through ProjectManagement", async () => {
     const { render, fireEvent, waitFor } = await import(
