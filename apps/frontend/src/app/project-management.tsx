@@ -288,6 +288,11 @@ export default function ProjectManagement({
     null,
   );
   const [projectDetail, setProjectDetail] = useState<Project | null>(null);
+  const [detailLoadAttempt, setDetailLoadAttempt] = useState(0);
+  const [detailLoadError, setDetailLoadError] = useState<{
+    message: string;
+    canRetry: boolean;
+  } | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState(false);
   const [query, setQuery] = useState("");
@@ -373,32 +378,34 @@ export default function ProjectManagement({
   }, [accessToken, apiUrl, archivedOnly, archivedLoadAttempt]);
 
   useEffect(() => {
+    setProjectDetail(null);
+    setDetailLoadError(null);
     if (selectedProjectId === null) {
-      setProjectDetail(null);
       return;
     }
 
     let ignore = false;
     const loadDetail = async () => {
-      setLoading(true);
       setError("");
       try {
-        const detail = await requestJson<Project>(
-          apiUrl,
-          accessToken,
+        const detail = await authorizedJson<Project>(
           `/projects/${selectedProjectId}`,
+          accessToken,
+          {},
+          undefined,
+          apiUrl,
         );
         if (!ignore) setProjectDetail(detail);
       } catch (currentError) {
         if (!ignore) {
-          setError(
-            currentError instanceof Error
-              ? currentError.message
-              : "No se pudo cargar el proyecto",
-          );
+          setDetailLoadError({
+            message:
+              currentError instanceof Error
+                ? currentError.message
+                : "No se pudo cargar el proyecto",
+            canRetry: isApiConnectionError(currentError),
+          });
         }
-      } finally {
-        if (!ignore) setLoading(false);
       }
     };
 
@@ -406,7 +413,7 @@ export default function ProjectManagement({
     return () => {
       ignore = true;
     };
-  }, [accessToken, apiUrl, selectedProjectId]);
+  }, [accessToken, apiUrl, detailLoadAttempt, selectedProjectId]);
 
   const selectedProjectIdRef = useRef(selectedProjectId);
   useEffect(() => {
@@ -493,7 +500,20 @@ export default function ProjectManagement({
           ← Volver a proyectos
         </button>
         <Feedback error={error} notice={notice} />
-        {projectDetail ? (
+        {detailLoadError ? (
+          <div className="mb-6 rounded-md border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-100">
+            <p role="alert">{detailLoadError.message}</p>
+            {detailLoadError.canRetry && (
+              <button
+                type="button"
+                className="mt-3 rounded-md bg-white/8 px-3 py-2 text-sm font-semibold hover:bg-white/12"
+                onClick={() => setDetailLoadAttempt((attempt) => attempt + 1)}
+              >
+                Reintentar
+              </button>
+            )}
+          </div>
+        ) : projectDetail ? (
           editing ? (
             <ProjectForm
               mode="edit"
