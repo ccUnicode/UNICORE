@@ -258,6 +258,42 @@ describe("API connection notices", () => {
     dom.window.close();
   });
 
+  it("retries an audit timeout with the current filters", async (context) => {
+    const { fireEvent, render, waitFor } = await import("@testing-library/react");
+    const { default: AuditManagement } = await import("../app/audit-management");
+    const realSetTimeout = globalThis.setTimeout;
+    context.mock.method(globalThis, "setTimeout", (callback: () => void, delay?: number) =>
+      realSetTimeout(callback, delay === REQUEST_TIMEOUT_MS ? 30 : delay),
+    );
+    const filteredRequests: string[] = [];
+    context.mock.method(globalThis, "fetch", async (input: FetchInput) => {
+      const url = new URL(String(input));
+      assert.equal(url.pathname, "/audit");
+      if (url.searchParams.has("entityType")) {
+        filteredRequests.push(url.search);
+        if (filteredRequests.length === 1) return new Promise<Response>(() => {});
+      }
+      return Response.json({
+        data: [],
+        meta: { total: 0, page: 1, limit: 10, lastPage: 1 },
+      });
+    });
+
+    const view = render(createElement(AuditManagement, { accessToken: "token" }));
+    fireEvent.change(
+      view.getByRole("option", { name: "Todas las entidades" }).parentElement!,
+      { target: { value: "Project" } },
+    );
+    assert.equal((await view.findByRole("alert")).textContent, timeoutMessage);
+    fireEvent.click(view.getByRole("button", { name: "Reintentar" }));
+    await waitFor(() => assert.equal(filteredRequests.length, 2));
+    assert.deepEqual(filteredRequests, [
+      "?page=1&limit=10&entityType=Project",
+      "?page=1&limit=10&entityType=Project",
+    ]);
+    assert.equal(view.queryByRole("button", { name: "Reintentar" }), null);
+  });
+
   it("renders the session loading state and replaces it with a retry notice", async (context) => {
     const { fireEvent, render } = await import("@testing-library/react");
     const { SessionLoadingView } = await import("../app/dashboard/dashboard.components");
@@ -444,7 +480,7 @@ describe("API connection notices", () => {
   }
 
   const credentialEdits = [
-    { field: "student code", label: "Código de estudiante", value: "20260002" },
+    { field: "student code", label: "Código de estudiante", value: "20260002B" },
     { field: "password", label: /^Contraseña$/, value: "anotherPassword123" },
   ];
   for (const { field, label, value } of credentialEdits) {
@@ -458,7 +494,7 @@ describe("API connection notices", () => {
 
       const view = render(withRouter(createElement(Login)));
       fireEvent.change(view.getByLabelText("Código de estudiante"), {
-        target: { value: "20260001" },
+        target: { value: "20260001A" },
       });
       fireEvent.change(view.getByLabelText(/^Contraseña$/), {
         target: { value: "password123456" },
@@ -507,7 +543,7 @@ describe("API connection notices", () => {
 
       const view = render(withRouter(createElement(Login)));
       fireEvent.change(view.getByLabelText("Código de estudiante"), {
-        target: { value: "20260001" },
+        target: { value: "20260001A" },
       });
       fireEvent.change(view.getByLabelText(/^Contraseña$/), {
         target: { value: "password123456" },

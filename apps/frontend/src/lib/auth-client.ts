@@ -18,6 +18,14 @@ export class ApiError extends Error {
   }
 }
 
+export function isApiConnectionError(error: unknown): error is ApiError {
+  return (
+    error instanceof ApiError &&
+    error.status === 0 &&
+    (error.code === "TIMEOUT" || error.code === "NETWORK")
+  );
+}
+
 export async function getJson<T>(
   path: string,
   accessToken: string,
