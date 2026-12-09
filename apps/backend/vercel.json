@@ -2,10 +2,5 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nestjs",
   "installCommand": "npm ci --include=dev",
-  "buildCommand": "node -e \"process.exit(1)\"",
-  "git": {
-    "deploymentEnabled": {
-      "uni2-91-preview": false
-    }
-  }
+  "buildCommand": "npm run build:vercel"
 }
