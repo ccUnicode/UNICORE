@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { JSDOM } from "jsdom";
+import { REQUEST_TIMEOUT_MS } from "../lib/auth-client";
 import type { Task } from "./task-management";
 import { haveSameMemberIds } from "./task-management";
 
@@ -87,6 +88,53 @@ describe("TaskManagement collaboration flow", () => {
   afterEach(() => {
     globalThis.fetch = originalFetch;
     dom.window.close();
+  });
+
+  it("ignores a timeout from a superseded task filter", async (context) => {
+    const { act, cleanup, fireEvent, render, waitFor } =
+      await import("@testing-library/react");
+    const { default: TaskManagement } = await import("./task-management");
+    const realSetTimeout = globalThis.setTimeout;
+    const deadlines: (() => void)[] = [];
+    context.mock.method(globalThis, "setTimeout", (callback: () => void, delay?: number) => {
+      if (delay === REQUEST_TIMEOUT_MS) deadlines.push(callback);
+      return realSetTimeout(callback, delay);
+    });
+    let staleSignal: AbortSignal | null | undefined;
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname !== "/tasks") return jsonResponse(project);
+      if (!url.searchParams.has("status")) {
+        staleSignal = init?.signal;
+        return new Promise<Response>(() => {});
+      }
+      return jsonResponse({
+        data: [baseTask],
+        meta: { total: 1, page: 1, limit: 10, lastPage: 1 },
+      });
+    };
+
+    const view = render(
+      <TaskManagement
+        projects={[project]}
+        accessToken="mock-token"
+        apiUrl="http://api.test"
+        currentMember={member}
+      />,
+    );
+    try {
+      await waitFor(() => assert.ok(staleSignal));
+      fireEvent.change(view.getByRole("option", { name: "Estado" }).parentElement!, {
+        target: { value: "in_progress" },
+      });
+      await view.findByText(baseTask.title);
+      await act(async () => deadlines[0]());
+      assert.equal(staleSignal?.aborted, true);
+      assert.ok(view.getByText(baseTask.title));
+      assert.equal(view.queryByRole("button", { name: "Reintentar" }), null);
+    } finally {
+      cleanup();
+    }
   });
 
   it("loads collaboration, posts a comment, and refreshes history after a status change", async () => {
