@@ -24,6 +24,44 @@ const jsonResponse = (payload: unknown, status = 200) =>
 describe("TaskManagement collaboration flow", () => {
   let dom: JSDOM;
   const originalFetch = globalThis.fetch;
+  const member = {
+    id: 1,
+    firstNames: "Ana",
+    lastNames: "Torres",
+    major: "Ingeniería de Sistemas",
+    role: "presidencia",
+  };
+  const project = {
+    id: 1,
+    name: "Portal de miembros",
+    description: null,
+    startDate: null,
+    endDate: null,
+    status: "active" as const,
+    isArchived: false,
+    phases: [],
+    memberships: [
+      { id: 1, memberId: member.id, role: "representative" as const, member },
+    ],
+  };
+  const baseTask: Task = {
+    id: 10,
+    title: "Implementar colaboración",
+    description: "Detalle de la tarea",
+    status: "in_progress",
+    priority: "high",
+    dueDate: null,
+    projectId: project.id,
+    phaseId: null,
+    assignees: [],
+    createdAt: "2026-08-03T10:00:00.000Z",
+  };
+  const otherTask: Task = {
+    ...baseTask,
+    id: 11,
+    title: "Actualizar el directorio",
+    description: "Detalle de la segunda tarea",
+  };
 
   beforeEach(() => {
     dom = new JSDOM("<!doctype html><html><body></body></html>", {
@@ -52,44 +90,15 @@ describe("TaskManagement collaboration flow", () => {
   });
 
   it("loads collaboration, posts a comment, and refreshes history after a status change", async () => {
-    const [{ cleanup, fireEvent, render, waitFor }, { default: TaskManagement }] =
-      await Promise.all([
-        import("@testing-library/react"),
-        import("./task-management"),
-      ]);
+    const [
+      { act, cleanup, fireEvent, render, waitFor, within },
+      { default: TaskManagement },
+    ] = await Promise.all([
+      import("@testing-library/react"),
+      import("./task-management"),
+    ]);
     const calls: FetchCall[] = [];
-    const member = {
-      id: 1,
-      firstNames: "Ana",
-      lastNames: "Torres",
-      major: "Ingeniería de Sistemas",
-      role: "presidencia",
-    };
-    const project = {
-      id: 1,
-      name: "Portal de miembros",
-      description: null,
-      startDate: null,
-      endDate: null,
-      status: "active" as const,
-      isArchived: false,
-      phases: [],
-      memberships: [
-        { id: 1, memberId: member.id, role: "representative" as const, member },
-      ],
-    };
-    const baseTask = {
-      id: 10,
-      title: "Implementar colaboración",
-      description: "Detalle de la tarea",
-      status: "in_progress" as const,
-      priority: "high" as const,
-      dueDate: null,
-      projectId: project.id,
-      phaseId: null,
-      assignees: [],
-      createdAt: "2026-08-03T10:00:00.000Z",
-    };
+    let pendingTransition: Promise<Response> | undefined;
     let detail: Task = {
       ...baseTask,
       comments: [
@@ -133,8 +142,8 @@ describe("TaskManagement collaboration flow", () => {
       }
       if (requestUrl.pathname === "/tasks" && method === "GET") {
         return jsonResponse({
-          data: [{ ...baseTask, status: detail.status }],
-          meta: { total: 1, page: 1, limit: 10, lastPage: 1 },
+          data: [{ ...baseTask, status: detail.status }, otherTask],
+          meta: { total: 2, page: 1, limit: 10, lastPage: 1 },
         });
       }
       if (requestUrl.pathname === "/tasks/10/comments" && method === "POST") {
@@ -151,6 +160,13 @@ describe("TaskManagement collaboration flow", () => {
         );
       }
       if (requestUrl.pathname === "/tasks/10/status" && method === "PATCH") {
+        if (pendingTransition) return pendingTransition;
+        if (detail.status === "in_review") {
+          return jsonResponse(
+            { message: "Cannot transition task from todo to done" },
+            400,
+          );
+        }
         detail = {
           ...detail,
           status: "in_review",
@@ -171,6 +187,9 @@ describe("TaskManagement collaboration flow", () => {
       }
       if (requestUrl.pathname === "/tasks/10") {
         return jsonResponse(detail);
+      }
+      if (requestUrl.pathname === "/tasks/11") {
+        return jsonResponse(otherTask);
       }
 
       return jsonResponse({ message: "Unexpected request" }, 500);
@@ -216,6 +235,28 @@ describe("TaskManagement collaboration flow", () => {
         true,
       );
 
+      const statusCard = view.getByRole("heading", {
+        name: "Estado",
+      }).parentElement;
+      assert.ok(statusCard);
+      within(statusCard).getByText(
+        "Orden: Por hacer → En progreso → En revisión → Completada. " +
+          "Puedes avanzar o retroceder un paso. El estado se cambia aquí, " +
+          "no desde «Editar».",
+      );
+      const blocked = view.getByRole("button", {
+        name: "Completada",
+      }) as HTMLButtonElement;
+      assert.equal(blocked.disabled, true);
+      assert.equal(
+        blocked.title,
+        "Solo se puede avanzar o retroceder un paso",
+      );
+      assert.equal(
+        view.getByRole("button", { name: "En progreso" }).hasAttribute("title"),
+        false,
+      );
+
       fireEvent.click(view.getByRole("button", { name: "En revisión" }));
       await waitFor(() =>
         assert.match(
@@ -230,6 +271,245 @@ describe("TaskManagement collaboration flow", () => {
         ),
         true,
       );
+      const statusNotice =
+        "Estado de «Implementar colaboración» cambiado a: En revisión";
+      await view.findByText(statusNotice);
+      fireEvent.click(view.getByRole("button", { name: /Volver a la lista/ }));
+      assert.equal(view.queryByText(statusNotice), null);
+      fireEvent.click(
+        await view.findByRole("button", { name: "Implementar colaboración" }),
+      );
+
+      fireEvent.click(await view.findByRole("button", { name: "Completada" }));
+      const transitionError =
+        "No se puede pasar la tarea de «Por hacer» a «Completada». " +
+        "El orden es Por hacer → En progreso → En revisión → Completada, " +
+        "y solo se puede avanzar o retroceder un paso.";
+      await view.findByText(transitionError);
+
+      const { promise, resolve } = Promise.withResolvers<Response>();
+      pendingTransition = promise;
+      const patchCount = calls.filter(({ method }) => method === "PATCH").length;
+      fireEvent.click(view.getByRole("button", { name: "Completada" }));
+      assert.equal(
+        calls.filter(({ method }) => method === "PATCH").length,
+        patchCount + 1,
+      );
+
+      fireEvent.click(view.getByRole("button", { name: /Volver a la lista/ }));
+      fireEvent.click(
+        await view.findByRole("button", { name: otherTask.title }),
+      );
+      await view.findByText(otherTask.description ?? "");
+      await act(async () => {
+        resolve(
+          jsonResponse(
+            { message: "Cannot transition task from todo to done" },
+            400,
+          ),
+        );
+      });
+      assert.equal(view.queryByText(transitionError), null);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("removes a task from the filtered list when its pending status change resolves", async () => {
+    const { act, cleanup, fireEvent, render } = await import(
+      "@testing-library/react"
+    );
+    const { default: TaskManagement } = await import("./task-management");
+    const { promise, resolve } = Promise.withResolvers<Response>();
+    let savedTask = baseTask;
+    let patchStarted = false;
+    const queries: URLSearchParams[] = [];
+
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/projects/1") return jsonResponse(project);
+      if (url.pathname === "/tasks/10") return jsonResponse(savedTask);
+      if (url.pathname === "/tasks/10/status" && init?.method === "PATCH") {
+        patchStarted = true;
+        return promise;
+      }
+      if (url.pathname === "/tasks") {
+        queries.push(url.searchParams);
+        const status = url.searchParams.get("status");
+        const data = [savedTask, otherTask].filter(
+          (task) => !status || task.status === status,
+        );
+        return jsonResponse({
+          data,
+          meta: { total: data.length, page: 1, limit: 10, lastPage: 1 },
+        });
+      }
+      return jsonResponse({ message: "Unexpected request" }, 500);
+    };
+
+    const view = render(
+      <TaskManagement
+        projects={[project]}
+        accessToken="mock-token"
+        apiUrl="http://api.test"
+        currentMember={member}
+      />,
+    );
+
+    try {
+      const statusFilter = view.getByRole("option", { name: "En progreso" })
+        .parentElement;
+      assert.ok(statusFilter);
+      fireEvent.change(statusFilter, { target: { value: "in_progress" } });
+      fireEvent.click(await view.findByRole("button", { name: baseTask.title }));
+      fireEvent.click(await view.findByRole("button", { name: "En revisión" }));
+      assert.equal(patchStarted, true);
+      fireEvent.click(view.getByRole("button", { name: /Volver a la lista/ }));
+      const priorityFilter = view.getByRole("option", { name: "Alta (3)" })
+        .parentElement;
+      assert.ok(priorityFilter);
+      fireEvent.change(priorityFilter, { target: { value: "high" } });
+      await view.findByRole("button", { name: baseTask.title });
+      const queryCount = queries.length;
+
+      await act(async () => {
+        savedTask = { ...baseTask, status: "in_review" };
+        resolve(jsonResponse(savedTask));
+      });
+
+      assert.equal(queries.length, queryCount + 1);
+      assert.equal(queries.at(-1)?.get("status"), "in_progress");
+      assert.equal(queries.at(-1)?.get("priority"), "high");
+      assert.equal(view.queryByRole("button", { name: baseTask.title }), null);
+      view.getByRole("button", { name: otherTask.title });
+      assert.equal(
+        view.queryByText(/Estado de «Implementar colaboración»/),
+        null,
+      );
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("retries status confirmation after a 503 while the list is still refreshing", async () => {
+    const { act, cleanup, fireEvent, render } = await import(
+      "@testing-library/react"
+    );
+    const { default: TaskManagement } = await import("./task-management");
+    const { promise, resolve } = Promise.withResolvers<Response>();
+    const list = Promise.withResolvers<Response>();
+    const detail = Promise.withResolvers<Response>();
+    let savedTask = baseTask;
+    let patchCalls = 0;
+    let listStarted = false;
+    let confirmationCalls = 0;
+
+    globalThis.fetch = async (input, init) => {
+      const { pathname } = new URL(String(input));
+      if (pathname === "/projects/1") return jsonResponse(project);
+      if (pathname === "/tasks/10") {
+        if (savedTask.status === "in_review") {
+          confirmationCalls += 1;
+          return confirmationCalls === 1
+            ? detail.promise
+            : jsonResponse(savedTask);
+        }
+        return jsonResponse(savedTask);
+      }
+      if (pathname === "/tasks/10/status" && init?.method === "PATCH") {
+        patchCalls += 1;
+        return patchCalls === 1
+          ? promise
+          : jsonResponse(
+              { message: "Cannot transition task from in_review to in_review" },
+              400,
+            );
+      }
+      if (pathname === "/tasks") {
+        if (savedTask.status === "in_review") {
+          listStarted = true;
+          return list.promise;
+        }
+        return jsonResponse({
+          data: [savedTask],
+          meta: { total: 1, page: 1, limit: 10, lastPage: 1 },
+        });
+      }
+      return jsonResponse({ message: "Unexpected request" }, 500);
+    };
+
+    const view = render(
+      <TaskManagement
+        projects={[project]}
+        accessToken="mock-token"
+        apiUrl="http://api.test"
+        currentMember={member}
+      />,
+    );
+
+    try {
+      fireEvent.click(await view.findByRole("button", { name: baseTask.title }));
+      fireEvent.click(await view.findByRole("button", { name: "En revisión" }));
+      assert.equal(patchCalls, 1);
+      fireEvent.click(view.getByRole("button", { name: /Volver a la lista/ }));
+      fireEvent.click(await view.findByRole("button", { name: baseTask.title }));
+      const doneButton = (await view.findByRole("button", {
+        name: "Completada",
+      })) as HTMLButtonElement;
+      assert.equal(doneButton.disabled, true);
+      const reviewButton = view.getByRole("button", {
+        name: "En revisión",
+      }) as HTMLButtonElement;
+      assert.equal(reviewButton.disabled, true);
+      fireEvent.click(reviewButton);
+      assert.equal(patchCalls, 1);
+
+      await act(async () => {
+        savedTask = { ...baseTask, status: "in_review" };
+        resolve(jsonResponse(savedTask));
+      });
+
+      assert.equal(listStarted, true);
+      assert.equal(confirmationCalls, 1);
+      fireEvent.click(reviewButton);
+      assert.equal(patchCalls, 1);
+      assert.equal(doneButton.disabled, true);
+
+      await act(async () => {
+        detail.resolve(
+          jsonResponse({ message: "Servicio no disponible" }, 503),
+        );
+      });
+      view.getByText("Servicio no disponible");
+      assert.equal(reviewButton.disabled, true);
+      assert.equal(doneButton.disabled, true);
+
+      await act(async () => {
+        fireEvent.click(
+          view.getByRole("button", {
+            name: "Reintentar la confirmación del estado",
+          }),
+        );
+      });
+
+      assert.equal(confirmationCalls, 2);
+      assert.equal(patchCalls, 1);
+      assert.equal(view.queryByText("Servicio no disponible"), null);
+      assert.equal(reviewButton.disabled, true);
+      assert.equal(doneButton.disabled, false);
+      assert.equal(
+        view.queryByText(/Estado de «Implementar colaboración»/),
+        null,
+      );
+      await act(async () => {
+        list.resolve(
+          jsonResponse({
+            data: [savedTask],
+            meta: { total: 1, page: 1, limit: 10, lastPage: 1 },
+          }),
+        );
+      });
+      assert.equal(view.queryByText(/Estado de «Implementar colaboración»/), null);
     } finally {
       cleanup();
     }

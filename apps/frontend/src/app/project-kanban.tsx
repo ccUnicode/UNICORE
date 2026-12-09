@@ -2,6 +2,10 @@
 
 import { DragEvent, useEffect, useState } from "react";
 import type { Member, Project, ProjectPhase } from "./project-management";
+import {
+  formatTaskStatusError,
+  formatTaskStatusRule,
+} from "./task-collaboration";
 
 export type TaskStatus = "todo" | "in_progress" | "in_review" | "done";
 export type TaskPriority = "low" | "medium" | "high" | "urgent";
@@ -286,12 +290,7 @@ export function ProjectKanbanBoard({
 
     const allowedTransitions = KANBAN_TRANSITIONS[task.status] ?? [];
     if (!allowedTransitions.includes(targetStatus)) {
-      const colFrom =
-        KANBAN_COLUMNS.find((c) => c.id === task.status)?.title ?? task.status;
-      const colTo =
-        KANBAN_COLUMNS.find((c) => c.id === targetStatus)?.title ??
-        targetStatus;
-      const msg = `No se puede mover directamente de «${colFrom}» a «${colTo}».`;
+      const msg = formatTaskStatusRule(task.status, targetStatus);
       setErrorMessage(msg);
       onError?.(msg);
       return;
@@ -335,7 +334,7 @@ export function ProjectKanbanBoard({
       setTasks(previousTasks);
       const errorText =
         err instanceof Error
-          ? err.message
+          ? formatTaskStatusError(err.message)
           : "Ocurrió un error al actualizar el estado de la tarea.";
       setErrorMessage(errorText);
       onError?.(errorText);
