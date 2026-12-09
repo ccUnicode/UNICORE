@@ -1,3 +1,37 @@
+import type { TaskStatus } from "./project-kanban";
+
+export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
+  todo: "Por hacer",
+  in_progress: "En progreso",
+  in_review: "En revisión",
+  done: "Completada",
+};
+
+export function formatTaskStatusError(message: string): string {
+  const match = /^Cannot transition task from (\w+) to (\w+)$/.exec(message);
+  if (!match) return message;
+
+  const [, from, to] = match;
+  if (
+    !Object.hasOwn(TASK_STATUS_LABELS, from) ||
+    !Object.hasOwn(TASK_STATUS_LABELS, to)
+  ) {
+    return message;
+  }
+
+  return formatTaskStatusRule(from as TaskStatus, to as TaskStatus);
+}
+
+export function formatTaskStatusRule(from: TaskStatus, to: TaskStatus): string {
+  const origin = TASK_STATUS_LABELS[from];
+  const destination = TASK_STATUS_LABELS[to];
+  return (
+    `No se puede pasar la tarea de «${origin}» a «${destination}». ` +
+    "El orden es Por hacer → En progreso → En revisión → Completada, " +
+    "y solo se puede avanzar o retroceder un paso."
+  );
+}
+
 export type CollaborationMember = {
   id: number;
   firstNames: string;

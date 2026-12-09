@@ -16,24 +16,40 @@ describe("validateLoginCredentials", () => {
 
   it("requires a password", () => {
     assert.equal(
-      validateLoginCredentials("20260001", ""),
+      validateLoginCredentials("20260001A", ""),
       "Ingresa tu contraseña.",
     );
   });
 
   it("rejects passwords shorter than twelve characters", () => {
     assert.equal(
-      validateLoginCredentials("20260001", "short"),
+      validateLoginCredentials("20260001A", "short"),
       "La contraseña debe tener al menos 12 caracteres.",
     );
   });
 
   it("accepts complete credentials", () => {
     assert.equal(
-      validateLoginCredentials("20260001", "valid-password"),
+      validateLoginCredentials("20260001a", "valid-password"),
       null,
     );
   });
+
+  it("rejects a code without the final letter", () => {
+    assert.equal(
+      validateLoginCredentials("20260001", "valid-password"),
+      "El código UNI debe tener ocho números y una letra al final.",
+    );
+  });
+
+  for (const code of ["20260004ı", "20260004ſ"]) {
+    it(`rejects a non-ASCII letter in ${code}`, () => {
+      assert.equal(
+        validateLoginCredentials(code, "valid-password"),
+        "El código UNI debe tener ocho números y una letra al final.",
+      );
+    });
+  }
 });
 
 describe("getLoginErrorMessage", () => {

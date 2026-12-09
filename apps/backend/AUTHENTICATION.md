@@ -26,7 +26,7 @@ For an empty database, send a full Presidencia member:
   "password": "a-password-with-at-least-12-characters",
   "member": {
     "institution": "UNI",
-    "studentCode": "20260001",
+    "studentCode": "20260001A",
     "firstNames": "Initial",
     "lastNames": "Administrator",
     "major": "Systems Engineering",
@@ -53,7 +53,7 @@ Login with `POST /auth/login`:
 
 ```json
 {
-  "studentCode": "20260001",
+  "studentCode": "20260001A",
   "password": "a-password-with-at-least-12-characters"
 }
 ```

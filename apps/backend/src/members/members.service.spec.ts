@@ -74,7 +74,7 @@ describe('MembersService', () => {
 
   const areaDirectiveMemberDto: CreateMemberDto = {
     institution: 'UNI',
-    studentCode: '20230001',
+    studentCode: '20230001A',
     firstNames: 'Ana Lucia',
     lastNames: 'Rojas Perez',
     major: 'Ingenieria de Sistemas',
@@ -325,6 +325,7 @@ describe('MembersService', () => {
     );
     expect(membersRepository.create).toHaveBeenCalledWith({
       institution: externalMemberDto.institution,
+      studentCode: null,
       firstNames: externalMemberDto.firstNames,
       lastNames: externalMemberDto.lastNames,
       major: externalMemberDto.major,
@@ -444,7 +445,7 @@ describe('MembersService', () => {
 
     await expect(service.create(areaDirectiveMemberDto)).rejects.toMatchObject({
       message:
-        'A member with institution "UNI" and student code "20230001" already exists.',
+        'A member with institution "UNI" and student code "20230001A" already exists.',
     });
   });
 

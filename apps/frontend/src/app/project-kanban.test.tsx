@@ -219,6 +219,13 @@ describe("ProjectKanban unit helpers and permissions", () => {
 });
 
 describe("ProjectKanban UI and ProjectDetail Tab integration", () => {
+  const representativeMember: Member = {
+    id: 100,
+    firstNames: "Líder",
+    lastNames: "UNICORE",
+    major: "Sistemas",
+    role: "miembro",
+  };
   let dom: JSDOM;
   const originalFetch = globalThis.fetch;
 
@@ -950,14 +957,6 @@ describe("ProjectKanban UI and ProjectDetail Tab integration", () => {
       "@testing-library/react"
     );
 
-    const representativeMember: Member = {
-      id: 100,
-      firstNames: "Líder",
-      lastNames: "UNICORE",
-      major: "Sistemas",
-      role: "miembro",
-    };
-
     globalThis.fetch = async () => {
       return new Response(
         JSON.stringify({ message: "No se pudo conectar con el servidor" }),
@@ -997,5 +996,63 @@ describe("ProjectKanban UI and ProjectDetail Tab integration", () => {
       const todoColumn = getByTestId("kanban-column-todo");
       assert.ok(todoColumn.querySelector('[data-testid="kanban-card-1"]'));
     });
+  });
+
+  it("explains a rejected status transition in Spanish", async () => {
+    const { render, fireEvent } = await import("@testing-library/react");
+
+    globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({ message: "Cannot transition task from todo to done" }),
+        { status: 400, headers: { "Content-Type": "application/json" } },
+      );
+
+    const view = render(
+      <ProjectKanbanBoard
+        project={sampleProject}
+        currentMember={representativeMember}
+        apiUrl="http://localhost:3000/api"
+        accessToken="dummy-token"
+        onRefresh={async () => {}}
+        initialTasks={sampleTasks}
+      />,
+    );
+
+    fireEvent.click(view.getByTestId("kanban-move-btn-1-in_progress"));
+    await view.findByText(
+      "No se puede pasar la tarea de «Por hacer» a «Completada». " +
+        "El orden es Por hacer → En progreso → En revisión → Completada, " +
+        "y solo se puede avanzar o retroceder un paso.",
+    );
+  });
+
+  it("explains an invalid drop without requesting a status change", async () => {
+    const { render, fireEvent } = await import("@testing-library/react");
+    let fetchCalls = 0;
+    globalThis.fetch = async () => {
+      fetchCalls += 1;
+      return new Response(null, { status: 500 });
+    };
+
+    const view = render(
+      <ProjectKanbanBoard
+        project={sampleProject}
+        currentMember={representativeMember}
+        apiUrl="http://localhost:3000/api"
+        accessToken="dummy-token"
+        onRefresh={async () => {}}
+        initialTasks={sampleTasks}
+      />,
+    );
+
+    fireEvent.drop(view.getByTestId("kanban-column-done"), {
+      dataTransfer: { getData: () => "1" },
+    });
+    view.getByText(
+      "No se puede pasar la tarea de «Por hacer» a «Completada». " +
+        "El orden es Por hacer → En progreso → En revisión → Completada, " +
+        "y solo se puede avanzar o retroceder un paso.",
+    );
+    assert.equal(fetchCalls, 0);
   });
 });

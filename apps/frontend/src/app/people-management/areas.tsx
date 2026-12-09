@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import { useState } from "react";
 import type { AreaMetric, ManagedArea } from "../people-management.types";
 import { canCreateMemberInArea } from "../people-management-utils";
@@ -12,6 +11,7 @@ import {
   StatusPill,
   PageHeading,
   SearchField,
+  MemberInitialsAvatar,
 } from "./shared";
 import { MemberTable } from "./members";
 import { AreaForm, ExactNameAction } from "./area-actions";
@@ -95,7 +95,6 @@ export function AreasManagementView({
                 onClick={() => onSelectArea(metric.area.id)}
                 className="text-left"
               >
-                <div className="mb-4 h-[244px] w-full rounded-md bg-[#d9d9d9]" />
                 <div className="flex flex-wrap gap-2">
                   <StatusPill
                     value={metric.area.isArchived ? "archived" : "active"}
@@ -121,12 +120,10 @@ export function AreasManagementView({
                       key={leader.id}
                       className="flex items-center gap-3 text-xs text-white/80"
                     >
-                      <Image
-                        src="/unicore/member-avatar.png"
-                        alt=""
-                        width={50}
-                        height={50}
-                        className="h-[50px] w-[50px] rounded-full object-cover"
+                      <MemberInitialsAvatar
+                        firstNames={leader.firstNames}
+                        lastNames={leader.lastNames}
+                        size="md"
                       />
                       <span>{index === 0 ? "Director" : "Subdirector"}</span>
                     </div>

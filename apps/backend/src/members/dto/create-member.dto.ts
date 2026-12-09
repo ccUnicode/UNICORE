@@ -16,6 +16,7 @@ import {
   ValidatorConstraintInterface,
 } from 'class-validator';
 import { AreaRole } from '../../common/enums/area-role.enum';
+import { UNI_STUDENT_CODE_ERROR } from '../uni-student-code';
 
 const trimString = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
@@ -83,14 +84,12 @@ export class CreateMemberDto {
   @Length(1, 120)
   institution: string = 'UNI';
 
-  @Transform(trimString)
   @ValidateIf(
     (member: CreateMemberDto) =>
-      member.institution === 'UNI' || member.studentCode !== undefined,
+      member.institution === 'UNI' || member.studentCode != null,
   )
-  @IsString()
-  @Length(1, 20)
-  studentCode?: string;
+  @IsString({ message: UNI_STUDENT_CODE_ERROR })
+  studentCode?: string | null;
 
   @Transform(trimString)
   @IsString()
