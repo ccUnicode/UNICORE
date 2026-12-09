@@ -485,6 +485,21 @@ export default function ProjectManagement({
     }, "Proyecto archivado. Solo aparecerá al solicitar proyectos archivados.");
   };
 
+  const archivedErrorNotice = archivedLoadError && (
+    <div className="mt-5 rounded-md border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-100">
+      <p role="alert">{archivedLoadError.message}</p>
+      {(archivedLoadError.canRetry || selectedProjectId !== null) && (
+        <button
+          type="button"
+          className="mt-3 rounded-md bg-white/8 px-3 py-2 text-sm font-semibold hover:bg-white/12"
+          onClick={() => setArchivedLoadAttempt((attempt) => attempt + 1)}
+        >
+          Reintentar
+        </button>
+      )}
+    </div>
+  );
+
   if (selectedProjectId !== null) {
     return (
       <div>
@@ -500,6 +515,7 @@ export default function ProjectManagement({
           ← Volver a proyectos
         </button>
         <Feedback error={error} notice={notice} />
+        {archivedErrorNotice}
         {detailLoadError ? (
           <div className="mb-6 rounded-md border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-100">
             <p role="alert">{detailLoadError.message}</p>
@@ -534,7 +550,9 @@ export default function ProjectManagement({
           ) : (
             <ProjectDetail
               project={projectDetail}
-              portfolioProjects={experienceProjects}
+              portfolioProjects={
+                archivedLoading || archivedLoadError ? null : experienceProjects
+              }
               members={members}
               canManage={canManage && !projectDetail.isArchived}
               loading={loading}
@@ -689,20 +707,7 @@ export default function ProjectManagement({
       {(loading || (archivedOnly && archivedLoading)) && (
         <p className="mt-5 text-sm text-white/50">Actualizando…</p>
       )}
-      {archivedOnly && archivedLoadError && (
-        <div className="mt-5 rounded-md border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-100">
-          <p role="alert">{archivedLoadError.message}</p>
-          {archivedLoadError.canRetry && (
-            <button
-              type="button"
-              className="mt-3 rounded-md bg-white/8 px-3 py-2 text-sm font-semibold hover:bg-white/12"
-              onClick={() => setArchivedLoadAttempt((attempt) => attempt + 1)}
-            >
-              Reintentar
-            </button>
-          )}
-        </div>
-      )}
+      {archivedOnly && archivedErrorNotice}
       <div className="mt-8 grid gap-6 xl:grid-cols-2">
         {filteredProjects.map((project) => (
           <ProjectCard
@@ -932,7 +937,7 @@ export function ProjectDetail({
   initialTasks,
 }: {
   project: Project;
-  portfolioProjects: Project[];
+  portfolioProjects: Project[] | null;
   members: Member[];
   canManage: boolean;
   loading: boolean;
@@ -1139,7 +1144,7 @@ function TeamPanel({
   onError,
 }: {
   project: Project;
-  portfolioProjects: Project[];
+  portfolioProjects: Project[] | null;
   members: Member[];
   canManage: boolean;
   loading: boolean;
@@ -1181,15 +1186,15 @@ function TeamPanel({
   const majors = Array.from(
     new Set(areaCandidates.map((member) => member.major).filter(Boolean)),
   ).sort((a, b) => a.localeCompare(b));
-  const projectLabels = getPortfolioLabelNames(portfolioProjects);
+  const projectLabels = getPortfolioLabelNames(portfolioProjects ?? []);
 
   const candidates = filterAndSortProjectCandidates(
     areaCandidates,
-    portfolioProjects,
+    portfolioProjects ?? [],
     {
       query: candidateQuery,
       skill: skillFilter,
-      projectLabel: labelFilter,
+      projectLabel: portfolioProjects ? labelFilter : "",
       cycle: cycleFilter,
       major: majorFilter,
     },
@@ -1344,11 +1349,16 @@ function TeamPanel({
             </select>
             <select
               aria-label="Filtrar por etiqueta del proyecto"
-              value={labelFilter}
+              value={portfolioProjects ? labelFilter : ""}
+              disabled={portfolioProjects === null}
               onChange={(event) => setLabelFilter(event.target.value)}
               className={inputClass}
             >
-              <option value="">Todas las etiquetas</option>
+              <option value="">
+                {portfolioProjects
+                  ? "Todas las etiquetas"
+                  : "Experiencia previa no disponible"}
+              </option>
               {projectLabels.map((label) => (
                 <option key={label} value={label}>
                   Proyecto previo: {label}

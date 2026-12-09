@@ -370,31 +370,24 @@ describe("API connection notices", () => {
     assert.equal(view.queryByText(networkMessage), null);
   });
 
-  it("times out a stalled second project page on the initial load deadline", async (context) => {
-    const { render } = await import("@testing-library/react");
+  it("shares the 15-second deadline with a session restored after 14 seconds", async (context) => {
+    const { act, render } = await import("@testing-library/react");
     const { default: Dashboard } = await import("../app/dashboard/page");
     window.sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, "token");
-    const realSetTimeout = globalThis.setTimeout;
-    let deadlines = 0;
-    context.mock.method(
-      globalThis,
-      "setTimeout",
-      (callback: () => void, delay?: number) => {
-        if (delay !== REQUEST_TIMEOUT_MS) return realSetTimeout(callback, delay);
-        deadlines++;
-        return realSetTimeout(callback, 120);
-      },
-    );
+    context.mock.timers.enable({ apis: ["setTimeout"] });
     const signals = new Map<string, AbortSignal | null | undefined>();
     context.mock.method(
       globalThis,
       "fetch",
       async (url: FetchInput, init?: RequestInit) => {
         const { pathname, searchParams } = new URL(String(url));
-        if (pathname === "/auth/me") return Response.json(member);
-
         const page = searchParams.get("page");
         signals.set(page ? `${pathname}/${page}` : pathname, init?.signal);
+        if (pathname === "/auth/me") {
+          return new Promise<Response>((resolve) => {
+            setTimeout(() => resolve(Response.json(member)), 14_000);
+          });
+        }
         if (page === "1") return Response.json(firstProjectPage);
         if (page === "2") return new Promise<Response>(() => {});
         return Response.json([]);
@@ -402,16 +395,19 @@ describe("API connection notices", () => {
     );
 
     const view = render(withRouter(createElement(Dashboard)));
-    assert.equal((await view.findByRole("alert")).textContent, timeoutMessage);
-    assert.ok(view.getByRole("button", { name: "Reintentar" }));
+    await act(async () => {});
+    await act(async () => context.mock.timers.tick(14_000));
     assert.deepEqual(
       [...signals.keys()].sort(),
-      ["/areas", "/members", "/projects/1", "/projects/2"],
+      ["/areas", "/auth/me", "/members", "/projects/1", "/projects/2"],
     );
+    assert.equal(view.queryByRole("alert"), null);
+    await act(async () => context.mock.timers.tick(1_000));
+    assert.equal(view.getByRole("alert").textContent, timeoutMessage);
+    assert.ok(view.getByRole("button", { name: "Reintentar" }));
     const signal = signals.get("/projects/2");
     assert.equal(signal?.aborted, true);
     assert.ok([...signals.values()].every((value) => value === signal));
-    assert.equal(deadlines, 2); // Session restoration and initial load.
   });
 
   const unauthorizedCases = [

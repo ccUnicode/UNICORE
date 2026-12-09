@@ -749,6 +749,67 @@ describe("ProjectKanban UI and ProjectDetail Tab integration", () => {
     });
   }
 
+  it("retries archived projects from the detail before enabling experience filtering", async () => {
+    const { act, cleanup, fireEvent, render } =
+      await import("@testing-library/react");
+    const archivedProject: Project = {
+      ...sampleProject,
+      id: 51,
+      isArchived: true,
+      labels: [{ name: "Becas" }],
+    };
+    let rejectArchived: ((error: Error) => void) | undefined;
+    let archivedRequests = 0;
+    globalThis.fetch = async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === `/projects/${sampleProject.id}`) {
+        return Response.json(sampleProject);
+      }
+      assert.equal(url.searchParams.get("archived"), "true");
+      archivedRequests++;
+      if (archivedRequests === 1) {
+        return new Promise<Response>((_, reject) => {
+          rejectArchived = reject;
+        });
+      }
+      return Response.json({ data: [archivedProject], meta: { lastPage: 1 } });
+    };
+
+    const view = render(
+      <ProjectManagement
+        projects={[{ ...sampleProject, labels: [{ name: "Sistemas" }] }]}
+        areas={[]}
+        members={[]}
+        currentRole="presidencia"
+        apiUrl="http://api.test"
+        accessToken="token"
+        onProjectsChanged={async () => {}}
+      />,
+    );
+    try {
+      fireEvent.click(view.getByRole("button", { name: /Ver detalle/ }));
+      fireEvent.click(await view.findByRole("button", { name: "+ Agregar" }));
+      const filter = view.getByRole("combobox", {
+        name: "Filtrar por etiqueta del proyecto",
+      });
+      assert.ok(filter.hasAttribute("disabled"));
+      const failArchived = rejectArchived;
+      assert.ok(failArchived);
+      await act(async () => failArchived(new TypeError("Network unavailable")));
+      assert.match(view.getByRole("alert").textContent ?? "", /No se pudo conectar/);
+      assert.ok(filter.hasAttribute("disabled"));
+      assert.equal(view.queryByRole("option", { name: "Proyecto previo: Sistemas" }), null);
+
+      fireEvent.click(view.getByRole("button", { name: "Reintentar" }));
+      await view.findByRole("option", { name: "Proyecto previo: Becas" });
+      assert.equal(filter.hasAttribute("disabled"), false);
+      assert.equal(archivedRequests, 2);
+      assert.equal(view.queryByRole("alert"), null);
+    } finally {
+      cleanup();
+    }
+  });
+
   for (const list of ["archived projects", "board"] as const) {
     it(`retries the ${list} after the shared deadline expires`, async (context) => {
       const { cleanup, fireEvent, render, waitFor } =

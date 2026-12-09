@@ -1,7 +1,7 @@
 "use client";
 
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   ApiError,
   API_URL,
@@ -92,6 +92,9 @@ function DashboardContent() {
   const [connectionError, setConnectionError] = useState("");
   const [sessionAttempt, setSessionAttempt] = useState(0);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const startupDeadline = useRef<ReturnType<typeof createRequestDeadline> | null>(
+    null,
+  );
   const [memberProfileState, setMemberProfileState] = useState<
     MemberProfileLoadResult | { status: "idle" | "loading" }
   >({ status: "idle" });
@@ -114,8 +117,12 @@ function DashboardContent() {
         return;
       }
 
+      const deadline = createRequestDeadline();
+      let restored = false;
       try {
-        const member = await getJson<Member>("/auth/me", storedToken);
+        const member = await getJson<Member>("/auth/me", storedToken, {
+          signal: deadline.signal,
+        });
         if (
           ignore ||
           window.sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY) !== storedToken
@@ -128,6 +135,8 @@ function DashboardContent() {
           READ_ONLY_STORAGE_KEY,
           String(Boolean(member.readOnly)),
         );
+        startupDeadline.current = deadline;
+        restored = true;
         setAuthState("authenticated");
       } catch (currentError) {
         if (
@@ -146,6 +155,8 @@ function DashboardContent() {
         }
         window.sessionStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
         setAuthState("anonymous");
+      } finally {
+        if (!restored) deadline.clear();
       }
     }
 
@@ -153,6 +164,8 @@ function DashboardContent() {
 
     return () => {
       ignore = true;
+      startupDeadline.current?.clear();
+      startupDeadline.current = null;
     };
   }, [sessionAttempt]);
 
@@ -192,7 +205,8 @@ function DashboardContent() {
     }
 
     async function loadData() {
-      const deadline = createRequestDeadline();
+      const deadline = startupDeadline.current ?? createRequestDeadline();
+      startupDeadline.current = null;
       const { signal } = deadline;
       setLoadState("loading");
       setError("");
