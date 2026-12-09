@@ -9,6 +9,11 @@ import {
   useRef,
   useState,
 } from "react";
+import {
+  authorizedJson,
+  createRequestDeadline,
+  isApiConnectionError,
+} from "../lib/auth-client";
 import { formatProjectProgress, ProgressBar } from "./project-progress";
 import {
   combineProjectExperience,
@@ -242,23 +247,27 @@ async function fetchProjectList(
   accessToken: string,
   archived: boolean,
 ): Promise<Project[]> {
-  const first = await requestJson<PaginatedProjects>(
-    apiUrl,
-    accessToken,
-    `/projects?page=1&limit=100&archived=${archived}`,
-  );
-  const projects = [...first.data];
-
-  for (let page = 2; page <= first.meta.lastPage; page += 1) {
-    const next = await requestJson<PaginatedProjects>(
-      apiUrl,
-      accessToken,
+  const { signal, clear } = createRequestDeadline();
+  const loadPage = (page: number) =>
+    authorizedJson<PaginatedProjects>(
       `/projects?page=${page}&limit=100&archived=${archived}`,
+      accessToken,
+      { signal },
+      undefined,
+      apiUrl,
     );
-    projects.push(...next.data);
-  }
+  try {
+    const first = await loadPage(1);
+    const projects = [...first.data];
+    for (let page = 2; page <= first.meta.lastPage; page += 1) {
+      const next = await loadPage(page);
+      projects.push(...next.data);
+    }
 
-  return projects;
+    return projects;
+  } finally {
+    clear();
+  }
 }
 
 export default function ProjectManagement({
@@ -287,6 +296,11 @@ export default function ProjectManagement({
   const [labelFilter, setLabelFilter] = useState("");
   const [loading, setLoading] = useState(false);
   const [archivedLoading, setArchivedLoading] = useState(false);
+  const [archivedLoadError, setArchivedLoadError] = useState<{
+    message: string;
+    canRetry: boolean;
+  } | null>(null);
+  const [archivedLoadAttempt, setArchivedLoadAttempt] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -334,17 +348,18 @@ export default function ProjectManagement({
 
     const loadArchived = async () => {
       setArchivedLoading(true);
-      setError("");
+      setArchivedLoadError(null);
       try {
         const loaded = await fetchProjectList(apiUrl, accessToken, true);
         if (!ignore) setArchivedProjects(loaded);
       } catch (currentError) {
         if (!ignore) {
-          setError(
-            currentError instanceof Error
+          setArchivedLoadError({
+            message: currentError instanceof Error
               ? currentError.message
               : "No se pudieron cargar los proyectos archivados",
-          );
+            canRetry: isApiConnectionError(currentError),
+          });
         }
       } finally {
         if (!ignore) setArchivedLoading(false);
@@ -355,7 +370,7 @@ export default function ProjectManagement({
     return () => {
       ignore = true;
     };
-  }, [accessToken, apiUrl, archivedOnly]);
+  }, [accessToken, apiUrl, archivedOnly, archivedLoadAttempt]);
 
   useEffect(() => {
     if (selectedProjectId === null) {
@@ -654,6 +669,20 @@ export default function ProjectManagement({
       {(loading || (archivedOnly && archivedLoading)) && (
         <p className="mt-5 text-sm text-white/50">Actualizando…</p>
       )}
+      {archivedOnly && archivedLoadError && (
+        <div className="mt-5 rounded-md border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-100">
+          <p role="alert">{archivedLoadError.message}</p>
+          {archivedLoadError.canRetry && (
+            <button
+              type="button"
+              className="mt-3 rounded-md bg-white/8 px-3 py-2 text-sm font-semibold hover:bg-white/12"
+              onClick={() => setArchivedLoadAttempt((attempt) => attempt + 1)}
+            >
+              Reintentar
+            </button>
+          )}
+        </div>
+      )}
       <div className="mt-8 grid gap-6 xl:grid-cols-2">
         {filteredProjects.map((project) => (
           <ProjectCard
@@ -663,7 +692,10 @@ export default function ProjectManagement({
           />
         ))}
       </div>
-      {!loading && !archivedLoading && filteredProjects.length === 0 && (
+      {!loading &&
+        !archivedLoading &&
+        !(archivedOnly && archivedLoadError) &&
+        filteredProjects.length === 0 && (
         <div className="mt-8 rounded-md border border-dashed border-white/15 p-10 text-center text-sm text-white/45">
           No hay proyectos que coincidan con los filtros.
         </div>

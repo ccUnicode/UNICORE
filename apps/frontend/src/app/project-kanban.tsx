@@ -1,6 +1,12 @@
 "use client";
 
 import { DragEvent, useEffect, useState } from "react";
+import {
+  ApiError,
+  authorizedJson,
+  createRequestDeadline,
+  isApiConnectionError,
+} from "../lib/auth-client";
 import type { Member, Project, ProjectPhase } from "./project-management";
 import {
   formatTaskStatusError,
@@ -146,56 +152,36 @@ export async function loadAllProjectTasks(
   accessToken: string,
   projectId: number,
 ): Promise<KanbanTask[]> {
-  const firstRes = await fetch(
-    `${apiUrl}/tasks?projectId=${projectId}&page=1&limit=100`,
-    {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-      cache: "no-store",
-    },
-  );
-
-  if (!firstRes.ok) {
-    throw new Error(`Error ${firstRes.status} al cargar tareas.`);
-  }
-
-  const firstPayload = (await firstRes.json()) as
-    | { data: KanbanTask[]; meta?: { lastPage: number } }
-    | KanbanTask[];
-
-  let taskList: KanbanTask[] = [];
-  let lastPage = 1;
-
-  if (Array.isArray(firstPayload)) {
-    taskList = firstPayload;
-  } else {
-    taskList = [...(firstPayload.data ?? [])];
-    lastPage = firstPayload.meta?.lastPage ?? 1;
-  }
-
-  for (let page = 2; page <= lastPage; page += 1) {
-    const nextRes = await fetch(
-      `${apiUrl}/tasks?projectId=${projectId}&page=${page}&limit=100`,
-      {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-        cache: "no-store",
-      },
+  const { signal, clear } = createRequestDeadline();
+  const loadPage = (page: number) =>
+    authorizedJson<{ data: KanbanTask[]; meta?: { lastPage: number } } | KanbanTask[]>(
+      `/tasks?projectId=${projectId}&page=${page}&limit=100`,
+      accessToken,
+      { signal },
+      undefined,
+      apiUrl,
     );
 
-    if (!nextRes.ok) {
-      throw new Error(`Error ${nextRes.status} al cargar tareas.`);
+  try {
+    const first = await loadPage(1);
+    if (Array.isArray(first)) return first;
+
+    const tasks = [...(first.data ?? [])];
+    const lastPage = first.meta?.lastPage ?? 1;
+    for (let page = 2; page <= lastPage; page += 1) {
+      const next = await loadPage(page);
+      tasks.push(...(Array.isArray(next) ? next : next.data ?? []));
     }
 
-    const nextPayload = (await nextRes.json()) as {
-      data: KanbanTask[];
-    };
-    taskList.push(...(nextPayload.data ?? []));
+    return tasks;
+  } catch (error) {
+    if (error instanceof ApiError && error.status > 0) {
+      throw new Error(`Error ${error.status} al cargar tareas.`);
+    }
+    throw error;
+  } finally {
+    clear();
   }
-
-  return taskList;
 }
 
 export type ProjectKanbanProps = {
@@ -225,6 +211,8 @@ export function ProjectKanbanBoard({
   const [loading, setLoading] = useState<boolean>(!initialTasks);
   const [draggedTaskId, setDraggedTaskId] = useState<number | null>(null);
   const [errorMessage, setErrorMessage] = useState<string>("");
+  const [listConnectionError, setListConnectionError] = useState("");
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [isUpdating, setIsUpdating] = useState<boolean>(false);
 
   useEffect(() => {
@@ -234,7 +222,9 @@ export function ProjectKanbanBoard({
   }, [initialTasks]);
 
   useEffect(() => {
+    setListConnectionError("");
     if (initialTasks) {
+      setLoading(false);
       return;
     }
 
@@ -248,6 +238,10 @@ export function ProjectKanbanBoard({
       })
       .catch((err: unknown) => {
         if (isMounted) {
+          if (isApiConnectionError(err)) {
+            setListConnectionError(err.message);
+            return;
+          }
           const msg =
             err instanceof Error
               ? err.message
@@ -265,7 +259,7 @@ export function ProjectKanbanBoard({
     return () => {
       isMounted = false;
     };
-  }, [project.id, apiUrl, accessToken, initialTasks, onError]);
+  }, [project.id, apiUrl, accessToken, initialTasks, onError, loadAttempt]);
 
   async function handleMoveTask(taskId: number, targetStatus: TaskStatus) {
     if (isReadOnly) {
@@ -361,11 +355,23 @@ export function ProjectKanbanBoard({
         </div>
       )}
 
+      {listConnectionError && (
+        <div className="mb-6 flex items-center justify-between rounded-lg border border-rose-500/30 bg-rose-500/10 p-4 text-sm font-medium text-rose-200">
+          <p role="alert">{listConnectionError}</p>
+          <button
+            type="button"
+            className="ml-4 rounded px-2 py-1 font-bold text-rose-300 hover:bg-rose-500/20"
+            onClick={() => setLoadAttempt((attempt) => attempt + 1)}
+          >
+            Reintentar
+          </button>
+        </div>
+      )}
       {loading ? (
         <div className="py-12 text-center text-white/50">
           Cargando tablero...
         </div>
-      ) : (
+      ) : listConnectionError ? null : (
         <div
           data-testid="kanban-scroll-container"
           className="overflow-x-auto pb-6"

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { JSDOM } from "jsdom";
 import type { Member, Project, ProjectPhase } from "./project-management";
+import { REQUEST_TIMEOUT_MS } from "../lib/auth-client";
 import ProjectManagement, { ProjectDetail } from "./project-management";
 import type { KanbanTask } from "./project-kanban";
 import {
@@ -665,6 +666,73 @@ describe("ProjectKanban UI and ProjectDetail Tab integration", () => {
       assert.ok(getByTestId("kanban-card-101"));
     });
   });
+
+  for (const list of ["archived projects", "board"] as const) {
+    it(`retries the ${list} after the shared deadline expires`, async (context) => {
+      const { cleanup, fireEvent, render, waitFor } =
+        await import("@testing-library/react");
+      const realSetTimeout = globalThis.setTimeout;
+      context.mock.method(
+        globalThis,
+        "setTimeout",
+        (callback: () => void, delay?: number) =>
+          realSetTimeout(callback, delay === REQUEST_TIMEOUT_MS ? 30 : delay),
+      );
+      const response = {
+        data: list === "board" ? sampleTasks : [sampleProject],
+        meta: { total: 1, page: 1, limit: 100, lastPage: 1 },
+      };
+      const requests: string[] = [];
+      globalThis.fetch = async (input) => {
+        const url = new URL(String(input));
+        requests.push(url.pathname + url.search);
+        const timeoutRequest = list === "board" ? 1 : 2;
+        if (requests.length === timeoutRequest) {
+          return new Promise<Response>(() => {});
+        }
+        return Response.json(response);
+      };
+
+      const view = render(
+        list === "board" ? (
+          <ProjectKanbanBoard
+            project={sampleProject}
+            apiUrl="http://api.test"
+            accessToken="token"
+            onRefresh={async () => {}}
+          />
+        ) : (
+          <ProjectManagement
+            projects={[]}
+            areas={[]}
+            members={[]}
+            currentRole="presidencia"
+            apiUrl="http://api.test"
+            accessToken="token"
+            onProjectsChanged={async () => {}}
+          />
+        ),
+      );
+      try {
+        if (list === "archived projects") {
+          await waitFor(() => assert.equal(requests.length, 1));
+          fireEvent.click(view.getByRole("button", { name: "Ver archivados" }));
+        }
+        const alert = await view.findByRole("alert");
+        assert.match(alert.textContent ?? "", /El servidor no respondió a tiempo/);
+        fireEvent.click(view.getByRole("button", { name: "Reintentar" }));
+        const title = list === "board" ? sampleTasks[0].title : sampleProject.name;
+        assert.ok(await view.findByText(title));
+        const expected = list === "board"
+          ? `/tasks?projectId=${sampleProject.id}&page=1&limit=100`
+          : "/projects?page=1&limit=100&archived=true";
+        assert.deepEqual(requests, Array(list === "board" ? 2 : 3).fill(expected));
+        assert.equal(view.queryByRole("button", { name: "Reintentar" }), null);
+      } finally {
+        cleanup();
+      }
+    });
+  }
 
   it("synchronizes the board when moving task to Hecho while switching tabs and updates phase and project progress through ProjectManagement", async () => {
     const { render, fireEvent, waitFor } = await import(
